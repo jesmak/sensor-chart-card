@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Point } from "../src/data";
 import type { HomeAssistant } from "../src/hass";
-import { SensorChartCard, path } from "../src/sensor-chart-card";
+import { SensorChartCard, path, pixels } from "../src/sensor-chart-card";
 import type { SensorChartCardConfig } from "../src/types";
 
 const type = "custom:sensor-chart-card";
@@ -222,6 +222,24 @@ describe("path", () => {
         ];
         const same = (value: number) => value;
         expect(path(points, same, same, true)).toBe("M0.0 1.0H5.0L5.0 2.0H8.0M9.0 4.0h0.01");
+    });
+});
+
+describe("pixels", () => {
+    const points: Point[] = [
+        [0, 1],
+        [5, 2],
+        [8, null],
+        [9, 4],
+    ];
+    const same = (value: number) => value;
+
+    it("has a corner where a held reading ends, at a break too, and none after one", () => {
+        expect(pixels(points, same, same, true)).toEqual([[0, 1], [5, 1], [5, 2], [8, 2], null, [9, 4]]);
+    });
+
+    it("goes straight from point to point when the readings aren't held", () => {
+        expect(pixels(points, same, same, false)).toEqual([[0, 1], [5, 2], null, [9, 4]]);
     });
 });
 

@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { columnsOf, inScale, levelOf, limitBeyond, roundStep, scaleOf, sortedLimits, spread, timeTicks, wrappedWidth } from "../src/scale";
+import {
+    columnsOf,
+    crosses,
+    inScale,
+    levelOf,
+    limitBeyond,
+    roundStep,
+    scaleOf,
+    sortedLimits,
+    spread,
+    timeTicks,
+    wrappedWidth,
+} from "../src/scale";
 
 describe("scaleOf", () => {
     it("starts at zero when the values are near it, and follows them when they aren't", () => {
@@ -160,6 +172,53 @@ describe("columnsOf", () => {
             12,
         );
         expect(widths).toEqual([55, 55, 70]);
+    });
+});
+
+describe("crosses", () => {
+    const box = { left: 10, right: 50, top: 20, bottom: 36 };
+
+    it("finds a line that passes through with no point inside, and a step's upright", () => {
+        expect(
+            crosses(
+                [
+                    [0, 0],
+                    [60, 60],
+                ],
+                box,
+            ),
+        ).toBe(true);
+        expect(
+            crosses(
+                [
+                    [30, 0],
+                    [30, 60],
+                ],
+                box,
+            ),
+        ).toBe(true);
+    });
+
+    it("finds nothing for a line over, beside or broken at the box", () => {
+        expect(
+            crosses(
+                [
+                    [0, 10],
+                    [60, 19],
+                ],
+                box,
+            ),
+        ).toBe(false);
+        expect(
+            crosses(
+                [
+                    [51, 0],
+                    [80, 60],
+                ],
+                box,
+            ),
+        ).toBe(false);
+        expect(crosses([[0, 28], null, [60, 28]], box)).toBe(false);
     });
 });
 

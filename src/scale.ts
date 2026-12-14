@@ -110,6 +110,28 @@ export function timeTicks(start: number, end: number, most: number): { unit: Tim
     return { unit, times };
 }
 
+/** A place in the plot, in pixels. */
+export interface Box {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+}
+
+/** Whether a line passes through a box. Its points are in pixels from left to right, with null where it breaks. */
+export function crosses(line: ([x: number, y: number] | null)[], box: Box): boolean {
+    return line.some((to, index) => {
+        if (!to) return false;
+        const from = line[index - 1] ?? to;
+        const left = Math.max(box.left, from[0]);
+        const right = Math.min(box.right, to[0]);
+        if (left > right) return false;
+        const slope = (to[1] - from[1]) / (to[0] - from[0]);
+        const ends = to[0] === from[0] ? [from[1], to[1]] : [left, right].map((x) => from[1] + (x - from[0]) * slope);
+        return Math.max(...ends) >= box.top && Math.min(...ends) <= box.bottom;
+    });
+}
+
 /** Places labels at their own heights where there is room, and moves them apart, inside the plot, where there isn't. */
 export function spread(wanted: number[], height: number, room: number): number[] {
     const order = wanted.map((_, index) => index).sort((a, b) => wanted[a]! - wanted[b]!);

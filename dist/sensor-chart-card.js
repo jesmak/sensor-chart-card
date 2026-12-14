@@ -1672,6 +1672,18 @@ function timeTicks(start, end, most) {
   }
   return { unit, times };
 }
+function crosses(line, box) {
+  return line.some((to, index) => {
+    if (!to) return false;
+    const from = line[index - 1] ?? to;
+    const left = Math.max(box.left, from[0]);
+    const right = Math.min(box.right, to[0]);
+    if (left > right) return false;
+    const slope = (to[1] - from[1]) / (to[0] - from[0]);
+    const ends = to[0] === from[0] ? [from[1], to[1]] : [left, right].map((x2) => from[1] + (x2 - from[0]) * slope);
+    return Math.max(...ends) >= box.top && Math.min(...ends) <= box.bottom;
+  });
+}
 function spread(wanted, height, room) {
   const order = wanted.map((_2, index) => index).sort((a3, b3) => wanted[a3] - wanted[b3]);
   const placed = [...wanted];
@@ -1764,6 +1776,8 @@ var LEGEND_PADDING_PX = 10;
 var AXIS_PX = 18;
 var NARROW_PX = 400;
 var PLATE_PX = 16;
+var LIMIT_PLATE_PX = 16;
+var CHARACTER_PX = 6;
 var NAME_PX = 14;
 var TIME_PX = 62;
 var TIP_GAP = 10;
@@ -2209,6 +2223,7 @@ var SensorChartCard = class extends i4 {
     const y3 = (value) => height - 2 - (value - scale.min) / (scale.max - scale.min) * (height - 2 - top);
     const across = (value, kind, style = "") => w`<line class=${kind} style=${style} x1="0" x2=${width} y1=${y3(value)} y2=${y3(value)} />`;
     const byLimits = this.config.color_by_limits && limits.length > 0;
+    const drawn = lines.map((line) => pixels(line.points, x2, y3, line.held));
     const ahead = end > this.now && this.hoursAhead > 0 ? x2(this.now) : void 0;
     return b2`<svg width=${width} height=${height} aria-hidden="true">
                 <defs>
@@ -2231,8 +2246,8 @@ var SensorChartCard = class extends i4 {
                 </g>
                 ${this.hover === void 0 ? A : w`<line class="pointer" x1=${x2(this.hover)} x2=${x2(this.hover)} y1="0" y2=${height} />`}
             </svg>
-            ${zones ? this.zonePlates(inView, y3, height, legend ? this.legendHeight + 5 : 1) : this.scalePlates(scale, inView, y3, height, top)}
-            ${this.layoutName === "names" ? A : this.beyond(scale, limits, legend)}
+            ${zones ? this.zonePlates(inView, y3, height, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y3, height, top)}
+            ${this.layoutName === "names" ? A : this.beyond(scale, limits, legend, y3, drawn)}
             ${ahead === void 0 ? A : b2`<span class="look-plate forecast" style="left: ${ahead + 3}px">${this.text("common.forecast")}</span>`}
             ${legend ? b2`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : A}>${lines.filter((line) => !line.dashed).map((line) => this.legendItem(line, scale))}</div>` : A}`;
   }
@@ -2268,15 +2283,27 @@ var SensorChartCard = class extends i4 {
       ];
     });
   }
+  /** The side of the plot where the lines pass behind fewer of the plates, the usual one when there is no difference. */
+  freerSide(usual, plates, drawn) {
+    const crossed = (side) => plates.reduce((sum, { text, top }) => {
+      const width = LIMIT_PLATE_PX + text.length * CHARACTER_PX;
+      const left = side === "left" ? 3 : this.plotWidth - 3 - width;
+      return sum + drawn.filter((line) => crosses(line, { left, right: left + width, top, bottom: top + PLATE_PX })).length;
+    }, 0);
+    const other = usual === "left" ? "right" : "left";
+    return crossed(other) < crossed(usual) ? other : usual;
+  }
   /** Each zone's number and name over its lower edge, the lower zone's first where two don't fit. */
-  zonePlates(inView, y3, height, roof) {
+  zonePlates(inView, y3, height, roof, drawn) {
     let last = Infinity;
-    return inView.flatMap(({ value, name, level }) => {
+    const plates = inView.flatMap(({ value, name, level }) => {
       const top = Math.max(roof, y3(value) - PLATE_PX);
       if (last - top < PLATE_PX || top + PLATE_PX > height) return [];
       last = top;
-      return [this.limitPlate(level, `${this.number(value)}${name ? ` ${name}` : ` ${this.unit}`}`, `left: 3px; top: ${top}px`)];
+      return [{ level, top, text: `${this.limitNumber(value)} ${name || this.unit}` }];
     });
+    const side = this.freerSide("left", plates, drawn);
+    return plates.map(({ level, top, text }) => this.limitPlate(level, text, `${side}: 3px; top: ${top}px`));
   }
   limitPlate(level, text, style) {
     return b2`<span class="look-plate limit-plate" style=${style}
@@ -2299,7 +2326,7 @@ var SensorChartCard = class extends i4 {
       const top = Math.min(height - PLATE_PX, Math.max(1, y3(value) - PLATE_PX / 2));
       if (last - top < PLATE_PX) return [];
       last = top;
-      return [this.limitPlate(level, this.number(value), `right: 3px; top: ${top}px`)];
+      return [this.limitPlate(level, this.limitNumber(value), `right: 3px; top: ${top}px`)];
     });
     return [
       ...placed.map(
@@ -2311,14 +2338,16 @@ var SensorChartCard = class extends i4 {
     ];
   }
   /** With no limit in view, the nearest one's name and number, at the edge it is beyond. */
-  beyond(scale, limits, legend) {
+  beyond(scale, limits, legend, y3, drawn) {
     const found = limitBeyond(scale, limits);
     if (!found) return A;
     const { limit, above } = found;
-    const place = above ? `top: ${legend ? this.legendHeight + 6 : 3}px` : "bottom: 3px";
-    return b2`<span class="look-plate limit-plate" style="right: 3px; ${place}">
-            <i class="beyond ${above ? "" : "below"}" style="--line: ${this.limitColor(limits.indexOf(limit))}"></i
-            >${limit.name ? `${limit.name} ` : ""}${this.number(limit.value)}
+    const top = above ? legend ? this.legendHeight + 6 : 3 : this.plotHeight - 3 - PLATE_PX;
+    const text = `${limit.name ? `${limit.name} ` : ""}${this.limitNumber(limit.value)}`;
+    const taken = scale.ticks.some((tick) => Math.abs(y3(tick) + 2 - top) < PLATE_PX);
+    const side = taken ? "right" : this.freerSide("right", [{ text, top }], drawn);
+    return b2`<span class="look-plate limit-plate" style="${side}: 3px; top: ${top}px">
+            <i class="beyond ${above ? "" : "below"}" style="--line: ${this.limitColor(limits.indexOf(limit))}"></i>${text}
         </span>`;
   }
   /** The names and values at the plot's right, each at its line's end or its limit's height where there is room. */
@@ -2327,9 +2356,8 @@ var SensorChartCard = class extends i4 {
     const y3 = (value) => height - 2 - (value - scale.min) / (scale.max - scale.min) * (height - 4);
     const room = Math.max(0, this.namesWidth - NAMES_START_PX - MARK_PX - NAME_GAP_PX - this.endWidth);
     const items = [];
-    const add = (value, name, number2, mark, entity) => {
+    const add = (value, name, said, mark, entity) => {
       const at = Math.min(height, Math.max(0, y3(value))) - NAME_PX / 2;
-      const said = this.number(number2, scale);
       items.push({
         at,
         entity,
@@ -2344,7 +2372,7 @@ var SensorChartCard = class extends i4 {
         const value = this.mainEntity ? last : line.value;
         const byLimits = this.config.color_by_limits && !line.config.faint;
         const color = byLimits ? this.limitColor(levelOf(last, this.limits)) : line.color;
-        add(last, line.name, value, this.swatch({ ...line, color }), line.entity);
+        add(last, line.name, this.number(value, scale), this.swatch({ ...line, color }), line.entity);
       }
     }
     const beyond = limitBeyond(scale, this.limits)?.limit;
@@ -2352,7 +2380,7 @@ var SensorChartCard = class extends i4 {
       const visible = limit.value >= scale.min && limit.value <= scale.max;
       if (!visible && limit !== beyond) return;
       const mark = visible ? b2`<i class="dot" style="background: ${this.limitColor(level)}"></i>` : b2`<i class="beyond ${limit.value > scale.max ? "" : "below"}" style="--line: ${this.limitColor(level)}"></i>`;
-      add(limit.value, limit.name ?? "", limit.value, mark);
+      add(limit.value, limit.name ?? "", this.limitNumber(limit.value), mark);
     });
     const shown = items.slice(0, Math.max(1, Math.floor(height / NAME_PX)));
     const tops = spread(
@@ -2495,7 +2523,7 @@ var SensorChartCard = class extends i4 {
   }
   /**
    * A number with as many decimals as tell the chart's values apart, or as many as the config sets. Without a scale, as
-   * for a limit, it has the decimals it was given.
+   * for the reading beside the title, its own size decides.
    */
   number(value, scale, allDecimals = false) {
     if (value === null) return "\u2013";
@@ -2504,6 +2532,10 @@ var SensorChartCard = class extends i4 {
     const digits = this.config?.decimals ?? (Math.abs(value) < 10 ? Math.max(1, fitting) : fitting);
     const least = this.config?.decimals ?? (allDecimals ? digits : 0);
     return value.toLocaleString(this.language, { minimumFractionDigits: least, maximumFractionDigits: digits });
+  }
+  /** A limit's number, with the decimals it was given. */
+  limitNumber(value) {
+    return value.toLocaleString(this.language, { maximumFractionDigits: 6 });
   }
   /** A number on the scale, all of them with as many decimals as the one that needs the most. */
   tick(value, scale) {
@@ -2985,7 +3017,15 @@ function path(points, x2, y3, held = false) {
   });
   return drawn;
 }
+function pixels(points, x2, y3, held) {
+  return points.flatMap(([time, value], index) => {
+    const before = points[index - 1]?.[1];
+    const corner = held && before != null ? [[x2(time), y3(before)]] : [];
+    return [...corner, value === null ? null : [x2(time), y3(value)]];
+  });
+}
 export {
   SensorChartCard,
-  path
+  path,
+  pixels
 };

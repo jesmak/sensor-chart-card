@@ -14,7 +14,7 @@ import type { Point } from "./data";
 import type { HistoryRow, HomeAssistant, StatisticRow } from "./hass";
 import { lookHeader, lookPlot, lookTip } from "./look";
 import { browserLanguage, translate } from "./localize/localize";
-import { columnsOf, inScale, levelOf, limitBeyond, scaleOf, sortedLimits, spread, timeTicks, wrappedWidth } from "./scale";
+import { columnsOf, crosses, inScale, levelOf, limitBeyond, scaleOf, sortedLimits, spread, timeTicks, wrappedWidth } from "./scale";
 import type { Scale } from "./scale";
 import { LAYOUTS, PERIODS, STATISTICS } from "./types";
 import type { EntityConfig, ForecastConfig, Layout, LimitConfig, Period, SensorChartCardConfig } from "./types";
@@ -80,6 +80,9 @@ const NARROW_PX = 400;
 
 /** A scale number's plate, a legend line and a name at the plot's right, in pixels. */
 const PLATE_PX = 16;
+/** A limit's plate beside its text, and about what a character of the text takes. */
+const LIMIT_PLATE_PX = 16;
+const CHARACTER_PX = 6;
 const NAME_PX = 14;
 /** The least room between two times under the plot, for a label of the longest kind. */
 const TIME_PX = 62;
@@ -654,6 +657,7 @@ export class SensorChartCard extends LitElement {
         const across = (value: number, kind: string, style = "") =>
             svg`<line class=${kind} style=${style} x1="0" x2=${width} y1=${y(value)} y2=${y(value)} />`;
         const byLimits = this.config!.color_by_limits && limits.length > 0;
+        const drawn = lines.map((line) => pixels(line.points, x, y, line.held));
         // Right before now, so a forecast's ground starts where the measured line ends.
         const ahead = end > this.now && this.hoursAhead > 0 ? x(this.now) : undefined;
         return html`<svg width=${width} height=${height} aria-hidden="true">
@@ -686,8 +690,8 @@ export class SensorChartCard extends LitElement {
                 </g>
                 ${this.hover === undefined ? nothing : svg`<line class="pointer" x1=${x(this.hover)} x2=${x(this.hover)} y1="0" y2=${height} />`}
             </svg>
-            ${zones ? this.zonePlates(inView, y, height, legend ? this.legendHeight + 5 : 1) : this.scalePlates(scale, inView, y, height, top)}
-            ${this.layoutName === "names" ? nothing : this.beyond(scale, limits, legend)}
+            ${zones ? this.zonePlates(inView, y, height, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y, height, top)}
+            ${this.layoutName === "names" ? nothing : this.beyond(scale, limits, legend, y, drawn)}
             ${ahead === undefined ? nothing : html`<span class="look-plate forecast" style="left: ${ahead + 3}px">${this.text("common.forecast")}</span>`}
             ${legend ? html`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : nothing}>${lines.filter((line) => !line.dashed).map((line) => this.legendItem(line, scale))}</div>` : nothing}`;
     }
@@ -729,20 +733,39 @@ export class SensorChartCard extends LitElement {
         });
     }
 
+    /** The side of the plot where the lines pass behind fewer of the plates, the usual one when there is no difference. */
+    private freerSide(
+        usual: "left" | "right",
+        plates: { text: string; top: number }[],
+        drawn: ReturnType<typeof pixels>[],
+    ): "left" | "right" {
+        const crossed = (side: "left" | "right") =>
+            plates.reduce((sum, { text, top }) => {
+                const width = LIMIT_PLATE_PX + text.length * CHARACTER_PX;
+                const left = side === "left" ? 3 : this.plotWidth - 3 - width;
+                return sum + drawn.filter((line) => crosses(line, { left, right: left + width, top, bottom: top + PLATE_PX })).length;
+            }, 0);
+        const other = usual === "left" ? "right" : "left";
+        return crossed(other) < crossed(usual) ? other : usual;
+    }
+
     /** Each zone's number and name over its lower edge, the lower zone's first where two don't fit. */
     private zonePlates(
         inView: (LimitConfig & { level: number })[],
         y: (value: number) => number,
         height: number,
         roof: number,
+        drawn: ReturnType<typeof pixels>[],
     ): TemplateResult[] {
         let last = Infinity;
-        return inView.flatMap(({ value, name, level }) => {
+        const plates = inView.flatMap(({ value, name, level }) => {
             const top = Math.max(roof, y(value) - PLATE_PX);
             if (last - top < PLATE_PX || top + PLATE_PX > height) return [];
             last = top;
-            return [this.limitPlate(level, `${this.number(value)}${name ? ` ${name}` : ` ${this.unit}`}`, `left: 3px; top: ${top}px`)];
+            return [{ level, top, text: `${this.limitNumber(value)} ${name || this.unit}` }];
         });
+        const side = this.freerSide("left", plates, drawn);
+        return plates.map(({ level, top, text }) => this.limitPlate(level, text, `${side}: 3px; top: ${top}px`));
     }
 
     private limitPlate(level: number, text: string, style: string): TemplateResult {
@@ -773,7 +796,7 @@ export class SensorChartCard extends LitElement {
             const top = Math.min(height - PLATE_PX, Math.max(1, y(value) - PLATE_PX / 2));
             if (last - top < PLATE_PX) return [];
             last = top;
-            return [this.limitPlate(level, this.number(value), `right: 3px; top: ${top}px`)];
+            return [this.limitPlate(level, this.limitNumber(value), `right: 3px; top: ${top}px`)];
         });
         return [
             ...placed.map(
@@ -787,15 +810,24 @@ export class SensorChartCard extends LitElement {
     }
 
     /** With no limit in view, the nearest one's name and number, at the edge it is beyond. */
-    private beyond(scale: Scale, limits: LimitConfig[], legend: boolean): TemplateResult | typeof nothing {
+    private beyond(
+        scale: Scale,
+        limits: LimitConfig[],
+        legend: boolean,
+        y: (value: number) => number,
+        drawn: ReturnType<typeof pixels>[],
+    ): TemplateResult | typeof nothing {
         const found = limitBeyond(scale, limits);
         if (!found) return nothing;
         const { limit, above } = found;
         // A legend has the top's right corner, so the limit goes under it.
-        const place = above ? `top: ${legend ? this.legendHeight + 6 : 3}px` : "bottom: 3px";
-        return html`<span class="look-plate limit-plate" style="right: 3px; ${place}">
-            <i class="beyond ${above ? "" : "below"}" style="--line: ${this.limitColor(limits.indexOf(limit))}"></i
-            >${limit.name ? `${limit.name} ` : ""}${this.number(limit.value)}
+        const top = above ? (legend ? this.legendHeight + 6 : 3) : this.plotHeight - 3 - PLATE_PX;
+        const text = `${limit.name ? `${limit.name} ` : ""}${this.limitNumber(limit.value)}`;
+        // The scale's numbers are at the left.
+        const taken = scale.ticks.some((tick) => Math.abs(y(tick) + 2 - top) < PLATE_PX);
+        const side = taken ? "right" : this.freerSide("right", [{ text, top }], drawn);
+        return html`<span class="look-plate limit-plate" style="${side}: 3px; top: ${top}px">
+            <i class="beyond ${above ? "" : "below"}" style="--line: ${this.limitColor(limits.indexOf(limit))}"></i>${text}
         </span>`;
     }
 
@@ -806,9 +838,8 @@ export class SensorChartCard extends LitElement {
         // Every name has the same room, so the values after them start at the same place.
         const room = Math.max(0, this.namesWidth - NAMES_START_PX - MARK_PX - NAME_GAP_PX - this.endWidth);
         const items: { at: number; content: TemplateResult; entity?: string; title: string }[] = [];
-        const add = (value: number, name: string, number: number | null, mark: TemplateResult, entity?: string) => {
+        const add = (value: number, name: string, said: string, mark: TemplateResult, entity?: string) => {
             const at = Math.min(height, Math.max(0, y(value))) - NAME_PX / 2;
-            const said = this.number(number, scale);
             items.push({
                 at,
                 entity,
@@ -824,7 +855,7 @@ export class SensorChartCard extends LitElement {
                 const value = this.mainEntity ? last : line.value;
                 const byLimits = this.config!.color_by_limits && !line.config.faint;
                 const color = byLimits ? this.limitColor(levelOf(last, this.limits)) : line.color;
-                add(last, line.name, value, this.swatch({ ...line, color }), line.entity);
+                add(last, line.name, this.number(value, scale), this.swatch({ ...line, color }), line.entity);
             }
         }
         const beyond = limitBeyond(scale, this.limits)?.limit;
@@ -834,7 +865,7 @@ export class SensorChartCard extends LitElement {
             const mark = visible
                 ? html`<i class="dot" style="background: ${this.limitColor(level)}"></i>`
                 : html`<i class="beyond ${limit.value > scale.max ? "" : "below"}" style="--line: ${this.limitColor(level)}"></i>`;
-            add(limit.value, limit.name ?? "", limit.value, mark);
+            add(limit.value, limit.name ?? "", this.limitNumber(limit.value), mark);
         });
         // More names than the plot has room for are cut from the end, the limits first.
         const shown = items.slice(0, Math.max(1, Math.floor(height / NAME_PX)));
@@ -998,7 +1029,7 @@ export class SensorChartCard extends LitElement {
 
     /**
      * A number with as many decimals as tell the chart's values apart, or as many as the config sets. Without a scale, as
-     * for a limit, it has the decimals it was given.
+     * for the reading beside the title, its own size decides.
      */
     private number(value: number | null, scale?: Scale, allDecimals = false): string {
         if (value === null) return "–";
@@ -1007,6 +1038,11 @@ export class SensorChartCard extends LitElement {
         const digits = this.config?.decimals ?? (Math.abs(value) < 10 ? Math.max(1, fitting) : fitting);
         const least = this.config?.decimals ?? (allDecimals ? digits : 0);
         return value.toLocaleString(this.language, { minimumFractionDigits: least, maximumFractionDigits: digits });
+    }
+
+    /** A limit's number, with the decimals it was given. */
+    private limitNumber(value: number): string {
+        return value.toLocaleString(this.language, { maximumFractionDigits: 6 });
     }
 
     /** A number on the scale, all of them with as many decimals as the one that needs the most. */
@@ -1438,6 +1474,20 @@ export function path(points: Point[], x: (time: number) => number, y: (value: nu
         pen = true;
     });
     return drawn;
+}
+
+/** A line's points in pixels, with null at each break and a corner where a held value changes. */
+export function pixels(
+    points: Point[],
+    x: (time: number) => number,
+    y: (value: number) => number,
+    held: boolean,
+): ([number, number] | null)[] {
+    return points.flatMap(([time, value], index) => {
+        const before = points[index - 1]?.[1];
+        const corner: [number, number][] = held && before != null ? [[x(time), y(before)]] : [];
+        return [...corner, value === null ? null : ([x(time), y(value)] as [number, number])];
+    });
 }
 
 declare global {
