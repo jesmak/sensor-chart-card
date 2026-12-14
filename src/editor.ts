@@ -69,11 +69,14 @@ function entitySchema({ forecast }: EntityConfig, values: string[], text: Text):
 }
 
 /** The time and the chart, down to whether the limits colour the line. The limits' list comes after it. */
-function chartSchema(text: Text): unknown[] {
+function chartSchema(config: SensorChartCardConfig, text: Text): unknown[] {
+    // The values over the chart leave no room for half a row.
+    const rows = [...(config.layout === "values" ? [] : ["0.5"]), "1", "2", "3"];
+    const options = rows.map((value) => ({ value, label: text(`editor.chart_rows_${value === "0.5" ? "half" : value}`) }));
     return [
         { name: "hours_to_show", selector: number({ min: 1, step: 1, unit_of_measurement: "h" }) },
         dropdown("period", PERIODS, text),
-        dropdown("chart_rows", ["1", "2", "3"], text),
+        { name: "chart_rows", required: true, selector: { select: { mode: "dropdown", options } } },
         { name: "unit", selector: { text: {} } },
         { name: "decimals", selector: number({ min: 0, max: 6, step: 1 }) },
         {
@@ -137,7 +140,7 @@ function tidy(data: Record<string, unknown>, defaults: Record<string, unknown>):
 export function formData(config: SensorChartCardConfig): Record<string, unknown> {
     // The configuration's own keys first, so a setting changed from its default is written after them.
     const data: Record<string, unknown> = { ...config, ...DEFAULTS, ...config };
-    data.chart_rows = String(data.chart_rows);
+    data.chart_rows = String(data.layout === "values" ? Math.max(1, Number(data.chart_rows)) : data.chart_rows);
     return data;
 }
 
@@ -205,7 +208,7 @@ export class SensorChartCardEditor extends LitElement {
                 .computeHelper=${(entry: SchemaEntry) => helperOf(text, entry.name)}
                 @value-changed=${this.valueChanged}
             ></ha-form>`;
-        return html`${form(topSchema(text))} ${this.entityList()} ${form(chartSchema(text))}
+        return html`${form(topSchema(text))} ${this.entityList()} ${form(chartSchema(this.config, text))}
             <div class="editor-helper">${this.text("editor.limits_note")}</div>
             ${form(limitsSchema(this.config))}`;
     }

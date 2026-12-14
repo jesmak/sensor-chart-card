@@ -56,7 +56,7 @@ Every option can be set in the card's visual editor, except `chart_height`, whic
 | `soft_max`          | number  | The scale reaches at least this, and higher when the values need it                   |                       |
 | `hard_min`          | number  | The scale never goes below this, and the line is cut there                            |                       |
 | `hard_max`          | number  | The scale never goes above this, and the line is cut there                            |                       |
-| `chart_rows`        | number  | The chart's height in a sections view's rows, `1`, `2` or `3`                         | `2`                   |
+| `chart_rows`        | number  | The chart's height in a sections view's rows, `0.5`, `1`, `2` or `3`                  | `2`                   |
 | `chart_height`      | number  | The chart's height in pixels instead, see [Sizes](#sizes)                             |                       |
 | `tap_action`        | action  | What a tap on a sensor's value or name does                                           | `more-info`           |
 | `hold_action`       | action  | What holding it does                                                                  | `none`                |
@@ -125,6 +125,9 @@ hard minimum or maximum is shown as it was, although the line is cut.
 
 In a sections view the card takes two rows more than its chart, so four by default, and the layout tab can't change it.
 It fits from 9 of a section's 12 columns up. In the `values` layout four or more sensors need all 12.
+
+With `chart_rows: 0.5` the card is two rows high. The times are then inside the chart, and the line under the title is
+left out. The `values` layout needs a chart of one row at the least.
 
 `chart_height` sets the chart's height in pixels, for a wall panel for instance. In a sections view the card still ends
 on a whole row.

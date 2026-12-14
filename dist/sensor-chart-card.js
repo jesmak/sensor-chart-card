@@ -1018,6 +1018,7 @@ var en_default = {
     period_hour: "Hour",
     period_day: "Day",
     chart_rows: "Height of the chart",
+    chart_rows_half: "Half a row",
     chart_rows_1: "1 row",
     chart_rows_2: "2 rows",
     chart_rows_3: "3 rows",
@@ -1110,6 +1111,7 @@ var fi_default = {
     period_hour: "Tunti",
     period_day: "P\xE4iv\xE4",
     chart_rows: "Kaavion korkeus",
+    chart_rows_half: "Puoli rivi\xE4",
     chart_rows_1: "1 rivi",
     chart_rows_2: "2 rivi\xE4",
     chart_rows_3: "3 rivi\xE4",
@@ -1206,11 +1208,13 @@ function entitySchema({ forecast }, values, text) {
     ] : []
   ];
 }
-function chartSchema(text) {
+function chartSchema(config, text) {
+  const rows = [...config.layout === "values" ? [] : ["0.5"], "1", "2", "3"];
+  const options = rows.map((value) => ({ value, label: text(`editor.chart_rows_${value === "0.5" ? "half" : value}`) }));
   return [
     { name: "hours_to_show", selector: number({ min: 1, step: 1, unit_of_measurement: "h" }) },
     dropdown("period", PERIODS, text),
-    dropdown("chart_rows", ["1", "2", "3"], text),
+    { name: "chart_rows", required: true, selector: { select: { mode: "dropdown", options } } },
     { name: "unit", selector: { text: {} } },
     { name: "decimals", selector: number({ min: 0, max: 6, step: 1 }) },
     {
@@ -1262,7 +1266,7 @@ function tidy(data, defaults) {
 }
 function formData(config) {
   const data = { ...config, ...DEFAULTS, ...config };
-  data.chart_rows = String(data.chart_rows);
+  data.chart_rows = String(data.layout === "values" ? Math.max(1, Number(data.chart_rows)) : data.chart_rows);
   return data;
 }
 function configOf(data, entities) {
@@ -1315,7 +1319,7 @@ var SensorChartCardEditor = class extends i4 {
                 .computeHelper=${(entry) => helperOf(text, entry.name)}
                 @value-changed=${this.valueChanged}
             ></ha-form>`;
-    return b2`${form(topSchema(text))} ${this.entityList()} ${form(chartSchema(text))}
+    return b2`${form(topSchema(text))} ${this.entityList()} ${form(chartSchema(this.config, text))}
             <div class="editor-helper">${this.text("editor.limits_note")}</div>
             ${form(limitsSchema(this.config))}`;
   }
@@ -1761,6 +1765,7 @@ var RETRY_MS = MINUTE2;
 var DEFAULT_HOURS = 24;
 var DEFAULT_HOURS_AHEAD = 24;
 var DEFAULT_ROWS = 2;
+var HALF_ROW = 0.5;
 var PADDING_PX = { wide: 32, narrow: 24 };
 var HEADER_PX = 32;
 var SUB_PX = 14;
@@ -1781,6 +1786,7 @@ var CHARACTER_PX = 6;
 var EDGE_CLEAR_PX = 8;
 var NAME_PX = 14;
 var TIME_PX = 62;
+var AXIS_IN_PX = 18;
 var TIP_GAP = 10;
 var COLORS_LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#6a4ce2"];
 var COLORS_DARK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#9887ef"];
@@ -1851,7 +1857,7 @@ var SensorChartCard = class extends i4 {
     const below = (low, high) => low == null || high == null || low < high;
     if (scale.some((end) => !optional(end, () => true))) refuse("invalid_scale");
     if (!below(config.soft_min, config.soft_max) || !below(config.hard_min, config.hard_max)) refuse("invalid_scale");
-    if (!optional(config.hours_to_show, (hours) => hours > 0) || !optional(config.decimals, (decimals) => decimals >= 0 && decimals <= 6) || !optional(config.chart_rows, (rows) => [1, 2, 3].includes(rows)) || !optional(config.chart_height, (height) => height > 0) || !oneOf(config.layout, LAYOUTS) || !oneOf(config.period, PERIODS)) {
+    if (!optional(config.hours_to_show, (hours) => hours > 0) || !optional(config.decimals, (decimals) => decimals >= 0 && decimals <= 6) || !optional(config.chart_rows, (rows) => [HALF_ROW, 1, 2, 3].includes(rows)) || !optional(config.chart_height, (height) => height > 0) || !oneOf(config.layout, LAYOUTS) || !oneOf(config.period, PERIODS)) {
       refuse("invalid_configuration");
     }
     this.config = config;
@@ -1890,7 +1896,7 @@ var SensorChartCard = class extends i4 {
   }
   /** Whether the line under the title is there. The config decides it, so it keeps its place while its text is missing. */
   get hasSub() {
-    if (this.layoutName === "values" || !this.mainEntity) return false;
+    if (this.layoutName === "values" || !this.mainEntity || this.low) return false;
     const named = !!this.config?.base_name || !!this.config?.limits?.some((limit) => limit.name);
     return !!this.config?.color_by_limits && named || this.forecasts.length > 0;
   }
@@ -1898,10 +1904,18 @@ var SensorChartCard = class extends i4 {
   get hasNames() {
     return this.layoutName === "names" && (this.entities.length > 1 || this.forecasts.length > 0 || !this.mainEntity || this.limits.length > 0);
   }
+  /** The chart's height in rows. The values over the chart leave no room for half a row. */
+  get chartRows() {
+    const rows = this.config?.chart_rows ?? DEFAULT_ROWS;
+    return this.layoutName === "values" ? Math.max(1, rows) : rows;
+  }
+  get low() {
+    return this.config?.chart_height === void 0 && this.chartRows === HALF_ROW;
+  }
   /** The card's height in pixels: its rows', or with a chart height in pixels what its parts add up to. */
   get heightPx() {
     const chart = this.config?.chart_height;
-    if (chart === void 0) return ((this.config?.chart_rows ?? DEFAULT_ROWS) + 2) * 64 - 8;
+    if (chart === void 0) return Math.floor(this.chartRows + 2) * 64 - 8;
     const under = this.hasValues ? VALUES_PX : this.hasSub ? SUB_PX : 0;
     const content = (this.narrow ? PADDING_PX.narrow : PADDING_PX.wide) + HEADER_PX + under + PLOT_GAP_PX + chart + AXIS_PX;
     return this.layout === "grid" ? Math.ceil((content + 8) / 64) * 64 - 8 : content;
@@ -2139,12 +2153,13 @@ var SensorChartCard = class extends i4 {
                     @pointerdown=${(event) => this.point(event, lines)}
                     @pointerleave=${(event) => event.pointerType === "mouse" && (this.hover = void 0)}
                 >
+                    ${this.low && drawn.length ? b2`<div class="axis inside">${this.axis(start, end)}</div>` : A}
                     ${drawn.length ? this.plotWidth ? this.plot(lines, scale, start, end) : A : this.message()}
                 </div>
                 ${this.hasNames ? b2`<div class="names-column" style="width: ${this.namesWidth}px">${this.names(lines, scale)}</div>` : A}
                 ${this.tip(lines, scale, start, end)}
             </div>
-            <div class="axis">${this.axis(start, end)}</div>
+            ${this.low ? A : b2`<div class="axis">${this.axis(start, end)}</div>`}
         </ha-card>`;
   }
   /** The icon, the title and the one sensor's reading. With nothing to hold, the row is left out and the chart has its room. */
@@ -2215,6 +2230,7 @@ var SensorChartCard = class extends i4 {
   plot(lines, scale, start, end) {
     const width = this.plotWidth;
     const height = this.plotHeight;
+    const floor = this.low ? height - AXIS_IN_PX : height;
     const limits = this.limits;
     const inView = limits.map((limit, level) => ({ ...limit, level })).filter((limit) => inScale(scale, limit));
     const legend = this.layoutName === "zones" && !this.mainEntity;
@@ -2248,9 +2264,9 @@ var SensorChartCard = class extends i4 {
                 </g>
                 ${this.hover === void 0 ? A : w`<line class="pointer" x1=${x2(this.hover)} x2=${x2(this.hover)} y1="0" y2=${height} />`}
             </svg>
-            ${zones ? this.zonePlates(inView, y3, height, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y3, height, top)}
-            ${this.layoutName === "names" ? A : this.beyond(scale, limits, legend, y3, drawn)}
-            ${ahead === void 0 ? A : b2`<span class="look-plate forecast" style="left: ${ahead + 3}px">${this.text("common.forecast")}</span>`}
+            ${zones ? this.zonePlates(inView, y3, floor, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y3, floor, top)}
+            ${this.layoutName === "names" ? A : this.beyond(scale, limits, legend, floor, y3, drawn)}
+            ${ahead === void 0 || this.low ? A : b2`<span class="look-plate forecast" style="left: ${ahead + 3}px">${this.text("common.forecast")}</span>`}
             ${legend ? b2`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : A}>${lines.filter((line) => !line.dashed).map((line) => this.legendItem(line, scale))}</div>` : A}`;
   }
   legendItem(line, scale) {
@@ -2317,7 +2333,8 @@ var SensorChartCard = class extends i4 {
     const marked = this.layoutName === "values" ? inView : [];
     const placed = [];
     for (const tick of scale.ticks) {
-      const top = y3(tick) + 2;
+      const under = y3(tick) + 2;
+      const top = this.low && under - (height - PLATE_PX) <= PLATE_PX / 2 ? Math.min(under, height - PLATE_PX) : under;
       const last2 = placed.at(-1);
       if (top < roof - 2 || top + PLATE_PX > height || last2 && last2.top - top < PLATE_PX) continue;
       if (marked.some(({ value }) => Math.abs(y3(value) - y3(tick)) < PLATE_PX)) continue;
@@ -2340,11 +2357,12 @@ var SensorChartCard = class extends i4 {
     ];
   }
   /** With no limit in view, the nearest one's name and number, at the edge it is beyond. */
-  beyond(scale, limits, legend, y3, drawn) {
+  beyond(scale, limits, legend, floor, y3, drawn) {
     const found = limitBeyond(scale, limits);
     if (!found) return A;
     const { limit, above } = found;
-    const top = above ? legend ? this.legendHeight + 6 : 3 : this.plotHeight - 3 - PLATE_PX;
+    const top = above ? legend ? this.legendHeight + 6 : 3 : floor - 3 - PLATE_PX;
+    if (top < 0 || top + PLATE_PX > floor) return A;
     const text = `${limit.name ? `${limit.name} ` : ""}${this.limitNumber(limit.value)}`;
     const taken = scale.ticks.some((tick) => Math.abs(y3(tick) + 2 - top) < PLATE_PX);
     const side = taken ? "right" : this.freerSide("right", [{ text, top }], drawn);
@@ -2894,6 +2912,15 @@ var SensorChartCard = class extends i4 {
                     font-size: 10.5px;
                     line-height: 14px;
                     color: var(--secondary-text-color);
+                }
+
+                /* Under the lines, as plates over them would hide what runs along the plot's bottom. */
+                .axis.inside {
+                    position: absolute;
+                    inset: auto 0 2px;
+                    height: 15px;
+                    padding: 0;
+                    pointer-events: none;
                 }
 
                 .axis span {

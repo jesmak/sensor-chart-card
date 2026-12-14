@@ -59,6 +59,8 @@ const RETRY_MS = MINUTE;
 const DEFAULT_HOURS = 24;
 const DEFAULT_HOURS_AHEAD = 24;
 const DEFAULT_ROWS = 2;
+/** The lowest chart's rows. Its times are inside the plot, and the line under the title is left out. */
+const HALF_ROW = 0.5;
 
 /** The heights of the card's fixed parts, in pixels: both paddings, the header, the line or the values under it, and the axis. */
 const PADDING_PX = { wide: 32, narrow: 24 };
@@ -88,6 +90,8 @@ const EDGE_CLEAR_PX = 8;
 const NAME_PX = 14;
 /** The least room between two times under the plot, for a label of the longest kind. */
 const TIME_PX = 62;
+/** The times' height inside the lowest chart, with the gap under them. */
+const AXIS_IN_PX = 18;
 const TIP_GAP = 10;
 
 /** The lines' colours in order, for a light and a dark card. They tell neighbours apart with every kind of colour vision. */
@@ -207,7 +211,7 @@ export class SensorChartCard extends LitElement {
         if (
             !optional(config.hours_to_show, (hours) => hours > 0) ||
             !optional(config.decimals, (decimals) => decimals >= 0 && decimals <= 6) ||
-            !optional(config.chart_rows, (rows) => [1, 2, 3].includes(rows)) ||
+            !optional(config.chart_rows, (rows) => [HALF_ROW, 1, 2, 3].includes(rows)) ||
             !optional(config.chart_height, (height) => height > 0) ||
             !oneOf(config.layout, LAYOUTS) ||
             !oneOf(config.period, PERIODS)
@@ -260,7 +264,7 @@ export class SensorChartCard extends LitElement {
 
     /** Whether the line under the title is there. The config decides it, so it keeps its place while its text is missing. */
     private get hasSub(): boolean {
-        if (this.layoutName === "values" || !this.mainEntity) return false;
+        if (this.layoutName === "values" || !this.mainEntity || this.low) return false;
         const named = !!this.config?.base_name || !!this.config?.limits?.some((limit) => limit.name);
         return (!!this.config?.color_by_limits && named) || this.forecasts.length > 0;
     }
@@ -273,10 +277,20 @@ export class SensorChartCard extends LitElement {
         );
     }
 
+    /** The chart's height in rows. The values over the chart leave no room for half a row. */
+    private get chartRows(): number {
+        const rows = this.config?.chart_rows ?? DEFAULT_ROWS;
+        return this.layoutName === "values" ? Math.max(1, rows) : rows;
+    }
+
+    private get low(): boolean {
+        return this.config?.chart_height === undefined && this.chartRows === HALF_ROW;
+    }
+
     /** The card's height in pixels: its rows', or with a chart height in pixels what its parts add up to. */
     private get heightPx(): number {
         const chart = this.config?.chart_height;
-        if (chart === undefined) return ((this.config?.chart_rows ?? DEFAULT_ROWS) + 2) * 64 - 8;
+        if (chart === undefined) return Math.floor(this.chartRows + 2) * 64 - 8;
         const under = this.hasValues ? VALUES_PX : this.hasSub ? SUB_PX : 0;
         const content = (this.narrow ? PADDING_PX.narrow : PADDING_PX.wide) + HEADER_PX + under + PLOT_GAP_PX + chart + AXIS_PX;
         return this.layout === "grid" ? Math.ceil((content + 8) / 64) * 64 - 8 : content;
@@ -555,12 +569,13 @@ export class SensorChartCard extends LitElement {
                     @pointerdown=${(event: PointerEvent) => this.point(event, lines)}
                     @pointerleave=${(event: PointerEvent) => event.pointerType === "mouse" && (this.hover = undefined)}
                 >
+                    ${this.low && drawn.length ? html`<div class="axis inside">${this.axis(start, end)}</div>` : nothing}
                     ${drawn.length ? (this.plotWidth ? this.plot(lines, scale, start, end) : nothing) : this.message()}
                 </div>
                 ${this.hasNames ? html`<div class="names-column" style="width: ${this.namesWidth}px">${this.names(lines, scale)}</div>` : nothing}
                 ${this.tip(lines, scale, start, end)}
             </div>
-            <div class="axis">${this.axis(start, end)}</div>
+            ${this.low ? nothing : html`<div class="axis">${this.axis(start, end)}</div>`}
         </ha-card>`;
     }
 
@@ -649,6 +664,8 @@ export class SensorChartCard extends LitElement {
     private plot(lines: Line[], scale: Scale, start: number, end: number): TemplateResult {
         const width = this.plotWidth;
         const height = this.plotHeight;
+        // The plates stay over the times inside the plot.
+        const floor = this.low ? height - AXIS_IN_PX : height;
         const limits = this.limits;
         const inView = limits.map((limit, level) => ({ ...limit, level })).filter((limit) => inScale(scale, limit));
         const legend = this.layoutName === "zones" && !this.mainEntity;
@@ -694,9 +711,9 @@ export class SensorChartCard extends LitElement {
                 </g>
                 ${this.hover === undefined ? nothing : svg`<line class="pointer" x1=${x(this.hover)} x2=${x(this.hover)} y1="0" y2=${height} />`}
             </svg>
-            ${zones ? this.zonePlates(inView, y, height, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y, height, top)}
-            ${this.layoutName === "names" ? nothing : this.beyond(scale, limits, legend, y, drawn)}
-            ${ahead === undefined ? nothing : html`<span class="look-plate forecast" style="left: ${ahead + 3}px">${this.text("common.forecast")}</span>`}
+            ${zones ? this.zonePlates(inView, y, floor, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y, floor, top)}
+            ${this.layoutName === "names" ? nothing : this.beyond(scale, limits, legend, floor, y, drawn)}
+            ${ahead === undefined || this.low ? nothing : html`<span class="look-plate forecast" style="left: ${ahead + 3}px">${this.text("common.forecast")}</span>`}
             ${legend ? html`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : nothing}>${lines.filter((line) => !line.dashed).map((line) => this.legendItem(line, scale))}</div>` : nothing}`;
     }
 
@@ -789,7 +806,9 @@ export class SensorChartCard extends LitElement {
         const marked = this.layoutName === "values" ? inView : [];
         const placed: { tick: number; top: number }[] = [];
         for (const tick of scale.ticks) {
-            const top = y(tick) + 2;
+            const under = y(tick) + 2;
+            // In the lowest chart a number a little short of room sits on its line, as it may be the only one.
+            const top = this.low && under - (height - PLATE_PX) <= PLATE_PX / 2 ? Math.min(under, height - PLATE_PX) : under;
             const last = placed.at(-1);
             if (top < roof - 2 || top + PLATE_PX > height || (last && last.top - top < PLATE_PX)) continue;
             if (marked.some(({ value }) => Math.abs(y(value) - y(tick)) < PLATE_PX)) continue;
@@ -818,6 +837,7 @@ export class SensorChartCard extends LitElement {
         scale: Scale,
         limits: LimitConfig[],
         legend: boolean,
+        floor: number,
         y: (value: number) => number,
         drawn: ReturnType<typeof pixels>[],
     ): TemplateResult | typeof nothing {
@@ -825,7 +845,8 @@ export class SensorChartCard extends LitElement {
         if (!found) return nothing;
         const { limit, above } = found;
         // A legend has the top's right corner, so the limit goes under it.
-        const top = above ? (legend ? this.legendHeight + 6 : 3) : this.plotHeight - 3 - PLATE_PX;
+        const top = above ? (legend ? this.legendHeight + 6 : 3) : floor - 3 - PLATE_PX;
+        if (top < 0 || top + PLATE_PX > floor) return nothing;
         const text = `${limit.name ? `${limit.name} ` : ""}${this.limitNumber(limit.value)}`;
         // The scale's numbers are at the left.
         const taken = scale.ticks.some((tick) => Math.abs(y(tick) + 2 - top) < PLATE_PX);
@@ -1406,6 +1427,15 @@ export class SensorChartCard extends LitElement {
                     font-size: 10.5px;
                     line-height: 14px;
                     color: var(--secondary-text-color);
+                }
+
+                /* Under the lines, as plates over them would hide what runs along the plot's bottom. */
+                .axis.inside {
+                    position: absolute;
+                    inset: auto 0 2px;
+                    height: 15px;
+                    padding: 0;
+                    pointer-events: none;
                 }
 
                 .axis span {

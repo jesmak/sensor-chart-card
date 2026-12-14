@@ -22,6 +22,12 @@ describe("the editor's data", () => {
         expect(configOf(formData(full), entities)).toEqual(full);
     });
 
+    it("keeps half a row for the chart, except in the values layout, which has no room for it", () => {
+        const low = { type, entities, chart_rows: 0.5 };
+        expect(configOf(formData(low), entities)).toEqual(low);
+        expect(configOf(formData({ ...low, layout: "values" }), entities)).toEqual({ ...low, layout: "values", chart_rows: 1 });
+    });
+
     it("gives a limit just added a value, so the card takes it", () => {
         expect(configOf({ type, limits: [{}] }, entities).limits).toEqual([{ value: 0 }]);
     });

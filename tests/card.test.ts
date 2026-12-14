@@ -44,12 +44,17 @@ describe("setConfig", () => {
 describe("the card's height", () => {
     it("follows the chart's rows, and the layout tab can't change it", () => {
         for (const [chart_rows, rows] of [
+            [0.5, 2],
             [1, 3],
             [undefined, 4],
             [3, 5],
         ]) {
             expect(card({ type, entities, chart_rows }).getGridOptions()).toMatchObject({ rows, min_rows: rows, max_rows: rows });
         }
+    });
+
+    it("gives the values layout a row at the least, as its values leave no room for half of one", () => {
+        expect(card({ type, entities, layout: "values", chart_rows: 0.5 }).getGridOptions()).toMatchObject({ rows: 3 });
     });
 
     it("takes whole rows in a sections view for a chart height in pixels, and what its parts need elsewhere", () => {
