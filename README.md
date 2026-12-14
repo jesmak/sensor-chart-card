@@ -1,0 +1,269 @@
+# Sensor chart card
+
+Home Assistant dashboard card that draws any sensors as lines over time, with limits that can colour the line and a
+forecast after now.
+
+[![GitHub Release][releases-shield]][releases] [![GitHub Release Date][release-date-shield]][releases] [![Downloads][downloads-shield]][releases] [![Marketplace][marketplace-shield]][marketplace] [![License][license-shield]](LICENSE)
+
+## What is it?
+
+A chart card for anything Home Assistant records as a number, such as a temperature, air quality, a water level or
+network traffic. It draws one sensor or several in the same plot, names the limits that matter for them, and can carry
+the line on into the future when an integration offers a forecast.
+
+The scale follows the values, so a small change is as easy to see as a large one. The card picks how precise its data
+is by the time it shows, and a chart of three months stays as light to draw as one of three hours.
+
+It reads only Home Assistant's own data, which is the sensors' states and attributes and the recorder's history and
+statistics.
+
+## Installation
+
+### With the Marketplace
+
+1. Open Settings › Marketplace, choose Add from link and paste `https://github.com/jesmak/sensor-chart-card`
+2. Open Sensor chart card in the Marketplace and choose Install
+3. Refresh your browser
+
+### Manual
+
+1. Take `dist/sensor-chart-card.js` from the source code of the [latest release][releases] and copy it to the
+   `config/www` folder of your Home Assistant installation
+2. In Home Assistant settings, open dashboards, click the three dots at the top right and open resources
+3. Add a new resource with the path `/local/sensor-chart-card.js` and type JavaScript
+4. Refresh your browser
+
+## Options
+
+Every option can be set in the card's visual editor, except `chart_height`, which is set in YAML.
+
+| Name                | Type    | Description                                                                           | Default               |
+| ------------------- | ------- | ------------------------------------------------------------------------------------- | --------------------- |
+| `type`              | string  | `custom:sensor-chart-card`                                                            | required              |
+| `entities`          | list    | The lines, see [below](#lines)                                                        | required              |
+| `layout`            | string  | How the values and the limits are shown, `zones`, `values` or `names`                 | `zones`               |
+| `title`             | string  | The title. A single space hides it                                                    | The sensor's name     |
+| `icon`              | string  | An icon before the title                                                              |                       |
+| `hours_to_show`     | number  | How many hours of the past are shown                                                  | `24`                  |
+| `hours_ahead`       | number  | How many hours after now are shown, for a forecast                                    | `0`                   |
+| `period`            | string  | How precise the data is, `auto`, `raw`, `5minute`, `hour` or `day`, see [Data](#data) | `auto`                |
+| `unit`              | string  | The unit shown with the values                                                        | The sensor's own unit |
+| `decimals`          | number  | How many decimals the values have, from 0 to 6                                        | Chosen by the scale   |
+| `limits`            | list    | Limits for the values, see [below](#limits)                                           |                       |
+| `color_by_limits`   | boolean | Colours the line by the limit each of its values is over                              | `false`               |
+| `base_name`         | string  | What values under the lowest limit are called                                         |                       |
+| `base_color`        | string  | The colour of values under the lowest limit                                           | Green                 |
+| `soft_min`          | number  | The scale starts here at the latest, and lower when the values need it                |                       |
+| `soft_max`          | number  | The scale reaches at least this, and higher when the values need it                   |                       |
+| `hard_min`          | number  | The scale never goes below this, and the line is cut there                            |                       |
+| `hard_max`          | number  | The scale never goes above this, and the line is cut there                            |                       |
+| `chart_rows`        | number  | The chart's height in a sections view's rows, `1`, `2` or `3`                         | `2`                   |
+| `chart_height`      | number  | The chart's height in pixels instead, see [Sizes](#sizes)                             |                       |
+| `tap_action`        | action  | What a tap on a sensor's value or name does                                           | `more-info`           |
+| `hold_action`       | action  | What holding it does                                                                  | `none`                |
+| `double_tap_action` | action  | What a double tap on it does                                                          | `none`                |
+
+### Lines
+
+| Name        | Type    | Description                                                                                              | Default                    |
+| ----------- | ------- | -------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `entity`    | string  | The sensor                                                                                               | required                   |
+| `name`      | string  | The line's name                                                                                          | The entity's name          |
+| `color`     | string  | The line's colour, one of Home Assistant's colour names or any CSS colour                                | The next of the card's own |
+| `factor`    | number  | What the values are multiplied by, such as `0.1` for millimetres shown as centimetres                    | `1`                        |
+| `statistic` | string  | Which of a period's values is drawn when the data comes from the statistics, `mean`, `min` or `max`      | `mean`                     |
+| `faint`     | boolean | Draws the line thinner and paler, as a background to the others                                          | `false`                    |
+| `attribute` | string  | An attribute with a forecast, drawn as a dashed line in place of the sensor's history, see [Data](#data) |                            |
+
+The same sensor can be on several lines, such as its daily highest values and a fainter line of the means.
+
+### Limits
+
+A limit starts at its value and goes on to the next one.
+
+| Name    | Type   | Description                                                                | Default                       |
+| ------- | ------ | -------------------------------------------------------------------------- | ----------------------------- |
+| `value` | number | Where the limit starts                                                     | required                      |
+| `name`  | string | What values over it are called                                             |                               |
+| `color` | string | The limit's colour, one of Home Assistant's colour names or any CSS colour | Yellow, orange, red or purple |
+
+## What it shows
+
+- **The title**, with the sensor's value now beside it when the card shows only one sensor
+- **The lines**, broken where the sensor had no value
+- **The limits** that are within the scale. When none is, the nearest one is named at the top of the chart
+- **The forecast** as a dashed line after now, with its highest value and the time of it under the title
+
+Pointing at the chart, or tapping it on a touch screen, shows the time and every line's value there. A value beyond a
+hard minimum or maximum is shown as it was, although the line is cut.
+
+### Layouts
+
+- **`zones`** draws the limits as bands of colour behind the lines, each with its number and name at its lower edge. The
+  lines' names and values are inside the chart.
+- **`values`** has each sensor's name and value in a row over the chart, and the limits as dashed lines.
+- **`names`** has a column at the chart's right with the name and value of every line and limit, level with it where
+  there is room.
+
+### Sizes
+
+In a sections view the card takes two rows more than its chart, so four by default, and the layout tab can't change it.
+It fits from 9 of a section's 12 columns up. In the `values` layout four or more sensors need all 12.
+
+`chart_height` sets the chart's height in pixels, for a wall panel for instance. In a sections view the card still ends
+on a whole row.
+
+## Examples
+
+### One temperature
+
+```yaml
+type: custom:sensor-chart-card
+entities:
+  - entity: sensor.living_room_temperature
+```
+
+### Air quality over a month
+
+Each day's highest hour coloured by the limits, with the day's mean as a faint line behind it.
+
+```yaml
+type: custom:sensor-chart-card
+title: PM10
+hours_to_show: 720
+color_by_limits: true
+base_name: Good
+limits:
+  - value: 20
+    name: Satisfactory
+  - value: 50
+    name: Fair
+  - value: 100
+    name: Poor
+entities:
+  - entity: sensor.market_square_pm10
+    name: Highest hour
+    statistic: max
+  - entity: sensor.market_square_pm10
+    name: Mean
+    faint: true
+```
+
+### A water level with its forecast
+
+A level measured in millimetres and forecast in centimetres.
+
+```yaml
+type: custom:sensor-chart-card
+title: Sea level
+hours_to_show: 48
+hours_ahead: 48
+unit: cm
+limits:
+  - value: 130
+    name: High
+entities:
+  - entity: sensor.harbour_sea_level
+    name: Measured
+    factor: 0.1
+  - entity: sensor.harbour_sea_level_forecast
+    name: Forecast
+    attribute: forecast
+```
+
+### Network traffic
+
+The hard maximum keeps a false reading from flattening everything else.
+
+```yaml
+type: custom:sensor-chart-card
+title: Network traffic
+layout: values
+hard_max: 1000
+entities:
+  - entity: sensor.router_download
+    name: Down
+  - entity: sensor.router_upload
+    name: Up
+```
+
+## Data
+
+With `period` as `auto`, the time shown decides where the values come from:
+
+| Time shown    | Data                                       |
+| ------------- | ------------------------------------------ |
+| Up to 6 hours | Every reading, from the recorder's history |
+| Up to 2 days  | 5-minute statistics                        |
+| Up to 14 days | Hourly statistics                          |
+| Longer        | Daily statistics                           |
+
+Home Assistant keeps statistics for sensors that have a `state_class`. A sensor without them is drawn from its history,
+which reaches only as far back as the recorder keeps it, 10 days by default.
+
+The data is fetched again every 5 minutes, and daily statistics every 30 minutes.
+
+**A forecast** is an attribute that holds a list of times and values. Each item is either an object with a `value` and a
+time in `time`, `datetime`, `start` or `timestamp`, or a pair of a time and a value. A time is a date and time as text,
+or a Unix timestamp.
+
+```yaml
+forecast:
+  - time: "2026-06-01T12:00:00+03:00"
+    value: 24.5
+  - time: "2026-06-01T13:00:00+03:00"
+    value: 25.1
+```
+
+## Translating
+
+The card's texts are in `src/localize/languages/`, one JSON file per language, named by its language code. To add a
+language, copy `en.json`, translate its texts and open a pull request. A file may name a region, such as `pt-br.json`.
+It is used for `pt-BR`, falling back to a file for the language alone (`pt.json`), and then to English.
+
+| Language | State      |
+| -------- | ---------- |
+| English  | Up to date |
+| Finnish  | Up to date |
+
+## Development
+
+Requires Node 22.13 or newer.
+
+```
+npm install
+npm run check
+```
+
+`npm run check` typechecks, lints, checks formatting, runs the tests and builds `dist/sensor-chart-card.js`, which is
+the file the Marketplace installs and is committed to the repository.
+
+| Path                       | What it contains                                                          |
+| -------------------------- | ------------------------------------------------------------------------- |
+| `src/sensor-chart-card.ts` | The card itself                                                           |
+| `src/editor.ts`            | The visual editor                                                         |
+| `src/data.ts`              | History, statistics and forecasts as points                               |
+| `src/scale.ts`             | The scale, the limits, the times under the chart and the widths of values |
+| `src/actions.ts`           | Tap, hold and double tap                                                  |
+| `src/look.ts`              | Parts of the look shared with the author's other cards                    |
+| `src/editor-parts.ts`      | Parts of the editor shared with the author's other cards                  |
+| `src/localize/languages/`  | The card's texts, one JSON file per language                              |
+| `tests/`                   | Tests, run with vitest                                                    |
+
+## Support
+
+Hey dude! Help me out for a couple of :beers: or a :coffee:!
+
+[![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/jesmak)
+
+## License
+
+MIT, see [LICENSE](LICENSE).
+
+[releases-shield]: https://img.shields.io/github/release/jesmak/sensor-chart-card.svg?style=for-the-badge
+[release-date-shield]: https://img.shields.io/github/release-date/jesmak/sensor-chart-card?style=for-the-badge
+[releases]: https://github.com/jesmak/sensor-chart-card/releases
+[downloads-shield]: https://img.shields.io/github/downloads/jesmak/sensor-chart-card/total.svg?style=for-the-badge
+[marketplace-shield]: https://img.shields.io/badge/Marketplace-Custom-orange.svg?style=for-the-badge
+[marketplace]: https://my.home-assistant.io/redirect/marketplace_repository/?owner=jesmak&repository=sensor-chart-card&category=plugin
+[license-shield]: https://img.shields.io/github/license/jesmak/sensor-chart-card.svg?style=for-the-badge
