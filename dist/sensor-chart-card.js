@@ -1778,6 +1778,7 @@ var NARROW_PX = 400;
 var PLATE_PX = 16;
 var LIMIT_PLATE_PX = 16;
 var CHARACTER_PX = 6;
+var EDGE_CLEAR_PX = 8;
 var NAME_PX = 14;
 var TIME_PX = 62;
 var TIP_GAP = 10;
@@ -2222,6 +2223,7 @@ var SensorChartCard = class extends i4 {
     const x2 = (time) => (time - start) / (end - start) * width;
     const y3 = (value) => height - 2 - (value - scale.min) / (scale.max - scale.min) * (height - 2 - top);
     const across = (value, kind, style = "") => w`<line class=${kind} style=${style} x1="0" x2=${width} y1=${y3(value)} y2=${y3(value)} />`;
+    const grid = scale.ticks.filter((tick) => !zones || inView.every(({ value }) => Math.abs(y3(value) - y3(tick)) >= EDGE_CLEAR_PX));
     const byLimits = this.config.color_by_limits && limits.length > 0;
     const drawn = lines.map((line) => pixels(line.points, x2, y3, line.held));
     const ahead = end > this.now && this.hoursAhead > 0 ? x2(this.now) : void 0;
@@ -2230,9 +2232,9 @@ var SensorChartCard = class extends i4 {
                     <clipPath id="within"><rect x="0" y=${top - 1} width=${width} height=${height - top + 1} /></clipPath>
                     ${byLimits ? this.gradient(y3, height) : A}
                 </defs>
-                ${zones ? this.zones(y3, width, height, scale) : scale.ticks.map((tick) => across(tick, "grid"))}
+                ${zones ? this.zones(y3, width, height, scale) : A} ${grid.map((tick) => across(tick, "grid"))}
                 ${this.times(start, end).times.map((time) => w`<line class="grid time" x1=${x2(time)} x2=${x2(time)} y1="0" y2=${height} />`)}
-                ${this.layoutName === "zones" ? A : inView.map(({ value, level }) => across(value, "limit", `--line: ${this.limitColor(level)}`))}
+                ${inView.map(({ value, level }) => across(value, zones ? "edge" : "limit", `--line: ${this.limitColor(level)}`))}
                 ${ahead === void 0 ? A : w`<rect class="ahead" x=${ahead} y="0" width=${width - ahead} height=${height} />
                               <line class="now" x1=${ahead} x2=${ahead} y1="0" y2=${height} />`}
                 <g clip-path="url(#within)">
@@ -2757,6 +2759,11 @@ var SensorChartCard = class extends i4 {
                     stroke: var(--line);
                     stroke-opacity: 0.8;
                     stroke-dasharray: 4 4;
+                }
+
+                .edge {
+                    stroke: var(--line);
+                    stroke-opacity: 0.45;
                 }
 
                 .now,

@@ -83,6 +83,8 @@ const PLATE_PX = 16;
 /** A limit's plate beside its text, and about what a character of the text takes. */
 const LIMIT_PLATE_PX = 16;
 const CHARACTER_PX = 6;
+/** The least room between a zone's edge and a grid line. */
+const EDGE_CLEAR_PX = 8;
 const NAME_PX = 14;
 /** The least room between two times under the plot, for a label of the longest kind. */
 const TIME_PX = 62;
@@ -656,6 +658,8 @@ export class SensorChartCard extends LitElement {
         const y = (value: number) => height - 2 - ((value - scale.min) / (scale.max - scale.min)) * (height - 2 - top);
         const across = (value: number, kind: string, style = "") =>
             svg`<line class=${kind} style=${style} x1="0" x2=${width} y1=${y(value)} y2=${y(value)} />`;
+        // A grid line right beside a zone's edge would look like a misplaced edge.
+        const grid = scale.ticks.filter((tick) => !zones || inView.every(({ value }) => Math.abs(y(value) - y(tick)) >= EDGE_CLEAR_PX));
         const byLimits = this.config!.color_by_limits && limits.length > 0;
         const drawn = lines.map((line) => pixels(line.points, x, y, line.held));
         // Right before now, so a forecast's ground starts where the measured line ends.
@@ -665,9 +669,9 @@ export class SensorChartCard extends LitElement {
                     <clipPath id="within"><rect x="0" y=${top - 1} width=${width} height=${height - top + 1} /></clipPath>
                     ${byLimits ? this.gradient(y, height) : nothing}
                 </defs>
-                ${zones ? this.zones(y, width, height, scale) : scale.ticks.map((tick) => across(tick, "grid"))}
+                ${zones ? this.zones(y, width, height, scale) : nothing} ${grid.map((tick) => across(tick, "grid"))}
                 ${this.times(start, end).times.map((time) => svg`<line class="grid time" x1=${x(time)} x2=${x(time)} y1="0" y2=${height} />`)}
-                ${this.layoutName === "zones" ? nothing : inView.map(({ value, level }) => across(value, "limit", `--line: ${this.limitColor(level)}`))}
+                ${inView.map(({ value, level }) => across(value, zones ? "edge" : "limit", `--line: ${this.limitColor(level)}`))}
                 ${
                     ahead === undefined
                         ? nothing
@@ -1267,6 +1271,11 @@ export class SensorChartCard extends LitElement {
                     stroke: var(--line);
                     stroke-opacity: 0.8;
                     stroke-dasharray: 4 4;
+                }
+
+                .edge {
+                    stroke: var(--line);
+                    stroke-opacity: 0.45;
                 }
 
                 .now,
