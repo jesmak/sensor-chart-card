@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { heldAt, historyPoints, listPoints, nearest, periodFor, statisticPoints, thin } from "../src/data";
+import { heldAt, historyPoints, listPoints, nearest, numberKeys, periodFor, statisticPoints, thin } from "../src/data";
 import type { Point } from "../src/data";
 
 const HOUR = 3_600_000;
@@ -96,6 +96,19 @@ describe("listPoints", () => {
         expect(listPoints(undefined, 1)).toEqual([]);
         expect(listPoints("12", 1)).toEqual([]);
         expect(listPoints([null, 5, { value: 3 }], 1)).toEqual([]);
+    });
+
+    it("finds the number under any name, and takes the one asked for when there are several", () => {
+        const time = "2026-05-01T12:00:00Z";
+        expect(listPoints([{ time, price: "4.5", final: true }], 1)).toEqual([[at, 4.5]]);
+        const list = [{ time, gust: 9, text: "windy", value: 5 }];
+        expect(numberKeys(list)).toEqual(["value", "gust"]);
+        expect(listPoints(list, 1)).toEqual([[at, 5]]);
+        expect(listPoints(list, 1, "gust")).toEqual([[at, 9]]);
+    });
+
+    it("doesn't take the time an item ends for its number", () => {
+        expect(listPoints([{ start: at / 1000, end: at / 1000 + 3600, price: 4.5 }], 1)).toEqual([[at, 4.5]]);
     });
 });
 

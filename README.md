@@ -45,7 +45,6 @@ Every option can be set in the card's visual editor, except `chart_height`, whic
 | `title`             | string  | The title. A single space hides it                                                    | The sensor's name     |
 | `icon`              | string  | An icon before the title                                                              |                       |
 | `hours_to_show`     | number  | How many hours of the past are shown                                                  | `24`                  |
-| `hours_ahead`       | number  | How many hours after now are shown, for a forecast                                    | `0`                   |
 | `period`            | string  | How precise the data is, `auto`, `raw`, `5minute`, `hour` or `day`, see [Data](#data) | `auto`                |
 | `unit`              | string  | The unit shown with the values                                                        | The sensor's own unit |
 | `decimals`          | number  | How many decimals the values have, from 0 to 6                                        | Chosen by the scale   |
@@ -65,17 +64,34 @@ Every option can be set in the card's visual editor, except `chart_height`, whic
 
 ### Lines
 
-| Name        | Type    | Description                                                                                              | Default                    |
-| ----------- | ------- | -------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `entity`    | string  | The sensor                                                                                               | required                   |
-| `name`      | string  | The line's name                                                                                          | The entity's name          |
-| `color`     | string  | The line's colour, one of Home Assistant's colour names or any CSS colour                                | The next of the card's own |
-| `factor`    | number  | What the values are multiplied by, such as `0.1` for millimetres shown as centimetres                    | `1`                        |
-| `statistic` | string  | Which of a period's values is drawn when the data comes from the statistics, `mean`, `min` or `max`      | `mean`                     |
-| `faint`     | boolean | Draws the line thinner and paler, as a background to the others                                          | `false`                    |
-| `attribute` | string  | An attribute with a forecast, drawn as a dashed line in place of the sensor's history, see [Data](#data) |                            |
+| Name        | Type    | Description                                                                                         | Default                    |
+| ----------- | ------- | --------------------------------------------------------------------------------------------------- | -------------------------- |
+| `entity`    | string  | The sensor                                                                                          | required                   |
+| `name`      | string  | The line's name                                                                                     | The entity's name          |
+| `color`     | string  | The line's colour, one of Home Assistant's colour names or any CSS colour                           | The next of the card's own |
+| `factor`    | number  | What the values are multiplied by, such as `0.1` for millimetres shown as centimetres               | `1`                        |
+| `statistic` | string  | Which of a period's values is drawn when the data comes from the statistics, `mean`, `min` or `max` | `mean`                     |
+| `faint`     | boolean | Draws the line thinner and paler, as a background to the others                                     | `false`                    |
+| `forecast`  | object  | What the sensor is expected to be, see [below](#forecasts)                                          |                            |
 
 The same sensor can be on several lines, such as its daily highest values and a fainter line of the means.
+
+### Forecasts
+
+A line's `forecast` is drawn dashed, in the line's colour. It comes from an attribute that holds a list of times and
+values, which many integrations have for what is still to come. The attribute can be the line's own sensor's, or another
+entity's. The list's form is under [Data](#data).
+
+| Name          | Type   | Description                                                        | Default                                                 |
+| ------------- | ------ | ------------------------------------------------------------------ | ------------------------------------------------------- |
+| `attribute`   | string | The attribute with the list. No forecast is drawn without it       |                                                         |
+| `entity`      | string | The entity that has the attribute                                  | The line's entity                                       |
+| `value`       | string | Which number is drawn when the list's items have several           | `value`, or the first number there is                   |
+| `hours_ahead` | number | How many hours ahead it is shown, which the chart then reaches too | `24`                                                    |
+| `hours_back`  | number | How many hours already past it is shown over the measured line     | `0`                                                     |
+| `factor`      | number | What the forecast's values are multiplied by                       | The line's `factor`, or `1` with an `entity` of its own |
+
+With `hours_back` you see how well the forecast held, as far back as the list still has values.
 
 ### Limits
 
@@ -157,7 +173,6 @@ A level measured in millimetres and forecast in centimetres.
 type: custom:sensor-chart-card
 title: Sea level
 hours_to_show: 48
-hours_ahead: 48
 unit: cm
 limits:
   - value: 130
@@ -166,9 +181,11 @@ entities:
   - entity: sensor.harbour_sea_level
     name: Measured
     factor: 0.1
-  - entity: sensor.harbour_sea_level_forecast
-    name: Forecast
-    attribute: forecast
+    forecast:
+      entity: sensor.harbour_sea_level_forecast
+      attribute: forecast
+      hours_ahead: 48
+      hours_back: 3
 ```
 
 ### Network traffic
@@ -203,9 +220,9 @@ which reaches only as far back as the recorder keeps it, 10 days by default.
 
 The data is fetched again every 5 minutes, and daily statistics every 30 minutes.
 
-**A forecast** is an attribute that holds a list of times and values. Each item is either an object with a `value` and a
-time in `time`, `datetime`, `start` or `timestamp`, or a pair of a time and a value. A time is a date and time as text,
-or a Unix timestamp.
+**A forecast's** attribute holds a list. Each item is either an object with a time in `time`, `datetime`, `start` or
+`timestamp` and a number under any name, or a pair of a time and a number. A time is a date and time as text, or a Unix
+timestamp. Weather entities have no such attribute, so their forecasts can't be drawn.
 
 ```yaml
 forecast:

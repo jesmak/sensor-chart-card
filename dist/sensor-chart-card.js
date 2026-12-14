@@ -603,6 +603,112 @@ function r5(r6) {
   return n4({ ...r6, state: true, attribute: false });
 }
 
+// src/data.ts
+var MINUTE = 6e4;
+var HOUR = 60 * MINUTE;
+var DAY = 24 * HOUR;
+var MOST_RAW_POINTS = 600;
+function periodFor(hours, option = "auto") {
+  if (option !== "auto") return option;
+  if (hours <= 6) return "raw";
+  if (hours <= 48) return "5minute";
+  return hours <= 14 * 24 ? "hour" : "day";
+}
+function lengthOf(period) {
+  return { raw: 0, "5minute": 5 * MINUTE, hour: HOUR, day: DAY }[period];
+}
+function statisticPoints(rows, period, statistic, factor) {
+  const length = lengthOf(period);
+  const points = [];
+  let previous;
+  for (const row of rows) {
+    const value = row[statistic] ?? row.mean ?? row.state;
+    if (value === null || value === void 0) continue;
+    if (previous !== void 0 && row.start - previous > 2.5 * length) points.push([previous + length, null]);
+    points.push([row.start + length / 2, value * factor]);
+    previous = row.start;
+  }
+  return points;
+}
+function historyPoints(rows, start, factor) {
+  const points = rows.map((row) => [Math.max(start, (row.lc ?? row.lu) * 1e3), numberOf(row.s, factor)]);
+  return thin(points, MOST_RAW_POINTS);
+}
+function numberOf(state, factor = 1) {
+  if (state === null || state === void 0 || String(state).trim() === "") return null;
+  const value = Number(state);
+  return Number.isFinite(value) ? value * factor : null;
+}
+function thin(points, most) {
+  if (points.length <= most) return points;
+  const size = Math.ceil(points.length / (most / 2));
+  const ends = [0, points.length - 1];
+  const kept = [];
+  for (let from = 0; from < points.length; from += size) {
+    let low = -1;
+    let high = -1;
+    let gap = -1;
+    for (let i5 = from; i5 < Math.min(from + size, points.length); i5++) {
+      const value = points[i5][1];
+      if (value === null) {
+        gap = i5;
+        continue;
+      }
+      if (low < 0 || value < points[low][1]) low = i5;
+      if (high < 0 || value > points[high][1]) high = i5;
+    }
+    for (const i5 of [.../* @__PURE__ */ new Set([low, high, gap, ...ends.filter((end) => end >= from && end < from + size)])].filter((index) => index >= 0).sort((a3, b3) => a3 - b3))
+      kept.push(points[i5]);
+  }
+  return kept;
+}
+var TIME_KEYS = ["time", "datetime", "start", "timestamp"];
+function numberKeys(list) {
+  if (!Array.isArray(list)) return [];
+  const keys = /* @__PURE__ */ new Set();
+  for (const item of list) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+    for (const [key, value] of Object.entries(item)) {
+      if (!TIME_KEYS.includes(key) && key !== "end" && typeof value !== "boolean" && numberOf(value) !== null) keys.add(key);
+    }
+  }
+  return [...keys].sort((a3, b3) => Number(b3 === "value") - Number(a3 === "value"));
+}
+function listPoints(list, factor, key = numberKeys(list)[0] ?? "value") {
+  if (!Array.isArray(list)) return [];
+  const points = [];
+  for (const item of list) {
+    if (item === null || typeof item !== "object") continue;
+    const row = item;
+    const at = Array.isArray(item) ? item[0] : row[TIME_KEYS.find((name) => name in row) ?? ""];
+    const time = typeof at === "number" ? at < 1e11 ? at * 1e3 : at : Date.parse(String(at));
+    if (Number.isFinite(time)) points.push([time, numberOf(Array.isArray(item) ? item[1] : row[key], factor)]);
+  }
+  return points.sort((a3, b3) => a3[0] - b3[0]);
+}
+function nearest(points, time, reach) {
+  let best;
+  for (const point of points) {
+    if (point[1] === null || Math.abs(point[0] - time) > reach) continue;
+    if (!best || Math.abs(point[0] - time) < Math.abs(best[0] - time)) best = point;
+  }
+  return best;
+}
+function heldAt(points, time) {
+  const next = points.findIndex(([at]) => at > time);
+  const value = points[next < 0 ? points.length - 1 : next - 1]?.[1];
+  return value == null || next < 0 && points.at(-1)[0] < time ? void 0 : [time, value];
+}
+function peakOf(points) {
+  return points.reduce(
+    (best, point) => point[1] !== null && (!best || point[1] > best[1]) ? point : best,
+    void 0
+  );
+}
+function lastOf(points) {
+  return points.filter((point) => point[1] !== null).at(-1);
+}
+
 // src/editor-parts.ts
 function helperOf(text, name) {
   const key = `editor.${name}_helper`;
@@ -854,6 +960,7 @@ var en_default = {
     description: "Sensors as lines over time, with limits and forecasts",
     default_title: "Sensors",
     forecast: "Forecast",
+    forecast_of: "{name}, forecast",
     forecast_peak: "Forecast peak {value} {time}",
     today_highest: "at most {value} today",
     loading: "Loading",
@@ -889,10 +996,20 @@ var en_default = {
     statistic_min: "Lowest",
     statistic_max: "Highest",
     faint: "Faint line",
-    attribute: "Forecast attribute",
-    attribute_helper: "An attribute that holds a list of times and values. It is drawn as a dashed line in place of the sensor's history.",
+    forecast: "Show a forecast",
+    forecast_entity: "Forecast entity",
+    forecast_entity_helper: "Left empty, the forecast is read from the line's own entity",
+    forecast_attribute: "Forecast attribute",
+    forecast_attribute_helper: "An attribute that holds a list of times and values",
+    forecast_value: "Forecast value",
+    forecast_value_helper: "Which of the list's numbers is drawn",
+    forecast_hours_ahead: "Forecast ahead",
+    forecast_hours_ahead_helper: "How far ahead the forecast is shown",
+    forecast_hours_back: "Forecast back",
+    forecast_hours_back_helper: "How much of the forecast already past is shown over the measured values",
+    forecast_factor: "Forecast factor",
+    forecast_factor_helper: "Left empty, the line's factor is used, or 1 if the forecast has an entity of its own",
     hours_to_show: "Time shown",
-    hours_ahead: "Time ahead for a forecast",
     period: "Precision of the data",
     period_helper: "Automatic picks the precision by the time shown",
     period_auto: "Automatic",
@@ -935,6 +1052,7 @@ var fi_default = {
     description: "Anturit viivoina ajan mukaan, rajoineen ja ennusteineen",
     default_title: "Anturit",
     forecast: "Ennuste",
+    forecast_of: "{name}, ennuste",
     forecast_peak: "Ennusteen huippu {value} {time}",
     today_highest: "t\xE4n\xE4\xE4n enint\xE4\xE4n {value}",
     loading: "Ladataan",
@@ -970,10 +1088,20 @@ var fi_default = {
     statistic_min: "Pienin",
     statistic_max: "Suurin",
     faint: "Himme\xE4 viiva",
-    attribute: "Ennusteen attribuutti",
-    attribute_helper: "Attribuutti, jossa on lista aikoja ja arvoja. Se piirret\xE4\xE4n katkoviivalla anturin historian sijaan.",
+    forecast: "N\xE4yt\xE4 ennuste",
+    forecast_entity: "Ennusteen entiteetti",
+    forecast_entity_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 ennuste luetaan viivan omasta entiteetist\xE4",
+    forecast_attribute: "Ennusteen attribuutti",
+    forecast_attribute_helper: "Attribuutti, jossa on lista aikoja ja arvoja",
+    forecast_value: "Ennusteen arvo",
+    forecast_value_helper: "Mik\xE4 listan luvuista piirret\xE4\xE4n",
+    forecast_hours_ahead: "Ennuste eteenp\xE4in",
+    forecast_hours_ahead_helper: "Kuinka pitk\xE4lle eteenp\xE4in ennuste n\xE4ytet\xE4\xE4n",
+    forecast_hours_back: "Ennuste taaksep\xE4in",
+    forecast_hours_back_helper: "Kuinka pitk\xE4lt\xE4 jo menneelt\xE4 ajalta ennuste n\xE4ytet\xE4\xE4n mitattujen arvojen p\xE4\xE4ll\xE4",
+    forecast_factor: "Ennusteen kerroin",
+    forecast_factor_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 k\xE4ytet\xE4\xE4n viivan kerrointa, tai arvoa 1, jos ennusteella on oma entiteetti",
     hours_to_show: "N\xE4ytett\xE4v\xE4 aika",
-    hours_ahead: "Aika eteenp\xE4in ennusteelle",
     period: "Tietojen tarkkuus",
     period_helper: "Automaattinen valitsee tarkkuuden n\xE4ytett\xE4v\xE4n ajan mukaan",
     period_auto: "Automaattinen",
@@ -1055,21 +1183,32 @@ var number = (options = {}) => ({ number: { mode: "box", step: "any", ...options
 function topSchema(text) {
   return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
 }
-function entitySchema(entity, text) {
+function entitySchema({ forecast }, values, text) {
   return [
     { name: "entity", required: true, selector: { entity: { filter: { domain: DOMAINS } } } },
     { name: "name", selector: { text: {} } },
     { name: "color", selector: { ui_color: {} } },
     { name: "factor", selector: number() },
-    ...entity.attribute ? [] : [dropdown("statistic", STATISTICS, text)],
+    dropdown("statistic", STATISTICS, text),
     { name: "faint", selector: { boolean: {} } },
-    { name: "attribute", selector: { attribute: {} }, context: { filter_entity: "entity" } }
+    { name: "forecast", selector: { boolean: {} } },
+    ...forecast ? [
+      { name: "forecast_entity", selector: { entity: {} } },
+      {
+        name: "forecast_attribute",
+        selector: { attribute: {} },
+        context: { filter_entity: forecast.entity ? "forecast_entity" : "entity" }
+      },
+      ...values.length > 1 ? [{ name: "forecast_value", required: true, selector: { select: { mode: "dropdown", options: values } } }] : [],
+      { name: "forecast_hours_ahead", selector: number({ min: 0, unit_of_measurement: "h" }) },
+      { name: "forecast_hours_back", selector: number({ min: 0, unit_of_measurement: "h" }) },
+      { name: "forecast_factor", selector: number() }
+    ] : []
   ];
 }
 function chartSchema(text) {
   return [
     { name: "hours_to_show", selector: number({ min: 1, step: 1, unit_of_measurement: "h" }) },
-    { name: "hours_ahead", selector: number({ min: 0, step: 1, unit_of_measurement: "h" }) },
     dropdown("period", PERIODS, text),
     dropdown("chart_rows", ["1", "2", "3"], text),
     { name: "unit", selector: { text: {} } },
@@ -1110,12 +1249,13 @@ function limitsSchema(config) {
 var DEFAULTS = {
   layout: "zones",
   hours_to_show: 24,
-  hours_ahead: 0,
   period: "auto",
   chart_rows: "2",
   color_by_limits: false
 };
 var ENTITY_DEFAULTS = { statistic: "mean", factor: 1, faint: false };
+var FORECAST_DEFAULTS = { hours_ahead: 24, hours_back: 0 };
+var FORECAST = "forecast_";
 var empty = (value) => value === void 0 || value === null || value === "" || Array.isArray(value) && !value.length;
 function tidy(data, defaults) {
   return Object.fromEntries(Object.entries(data).filter(([key, value]) => !empty(value) && value !== defaults[key]));
@@ -1134,8 +1274,26 @@ function configOf(data, entities) {
   for (const key of ["title", "unit"]) if (data[key] === "") config[key] = "";
   return { ...config, entities };
 }
-function tidyEntity(entity) {
-  return { entity: "", ...tidy(entity, ENTITY_DEFAULTS) };
+function forecastValues({ entity, forecast }, hass) {
+  return numberKeys(hass.states[forecast?.entity || entity]?.attributes[forecast?.attribute ?? ""]);
+}
+function lineData(line, values = []) {
+  const forecast = { ...line.forecast, ...FORECAST_DEFAULTS, value: values[0], ...line.forecast };
+  return {
+    ...line,
+    ...ENTITY_DEFAULTS,
+    ...line,
+    forecast: !!line.forecast,
+    ...line.forecast ? Object.fromEntries(Object.entries(forecast).map(([key, value]) => [FORECAST + key, value])) : {}
+  };
+}
+function lineOf(data, values = []) {
+  const isForecasts = ([key]) => key.startsWith(FORECAST);
+  const entries = Object.entries(data);
+  const forecast = Object.fromEntries(entries.filter(isForecasts).map(([key, value]) => [key.slice(FORECAST.length), value]));
+  const line = Object.fromEntries(entries.filter((entry) => !isForecasts(entry)));
+  line.forecast = data.forecast ? tidy(forecast, { ...FORECAST_DEFAULTS, value: values[0] }) : void 0;
+  return { entity: "", ...tidy(line, ENTITY_DEFAULTS) };
 }
 var SensorChartCardEditor = class extends i4 {
   constructor() {
@@ -1166,12 +1324,13 @@ var SensorChartCardEditor = class extends i4 {
     const text = (key) => this.text(key);
     const row = (entity, index) => {
       const open = this.open === index;
+      const values = forecastValues(entity, this.hass);
       const state = this.hass.states[entity.entity];
       const name = state && this.hass.formatEntityName?.(state, [{ type: "device" }, { type: "entity" }]);
       return {
-        icon: entity.attribute ? "mdi:chart-timeline-variant-shimmer" : "mdi:chart-line",
+        icon: entity.forecast ? "mdi:chart-timeline-variant-shimmer" : "mdi:chart-line",
         title: entity.name || name || entity.entity || this.text("editor.entity_missing"),
-        sub: [entity.entity, entity.attribute].filter(Boolean).join(" \xB7 "),
+        sub: entity.entity,
         open,
         toggle: () => this.open = open ? void 0 : index,
         tools: editorTools(
@@ -1183,8 +1342,8 @@ var SensorChartCardEditor = class extends i4 {
         ),
         form: () => b2`<ha-form
                         .hass=${this.hass}
-                        .data=${{ ...ENTITY_DEFAULTS, ...entity }}
-                        .schema=${entitySchema(entity, text)}
+                        .data=${lineData(entity, values)}
+                        .schema=${entitySchema(entity, values, text)}
                         .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
                         .computeHelper=${(entry) => helperOf(text, entry.name)}
                         @value-changed=${(event) => {
@@ -1203,11 +1362,15 @@ var SensorChartCardEditor = class extends i4 {
       }
     );
   }
-  setEntity(index, value) {
+  setEntity(index, data) {
     const entities = [...this.config.entities];
     const before = entities[index];
-    entities[index] = tidyEntity(value);
-    this.commit({ ...this.config, entities }, typedOnly(entities[index], before, ["name", "factor"]));
+    const line = lineOf(data, forecastValues(before, this.hass));
+    const list = ({ entity, forecast }) => `${forecast?.entity || entity} ${forecast?.attribute}`;
+    if (line.forecast && list(line) !== list(before)) delete line.forecast.value;
+    entities[index] = line;
+    const typed = ["name", "factor", "forecast_factor", "forecast_hours_ahead", "forecast_hours_back"];
+    this.commit({ ...this.config, entities }, typedOnly(lineData(line), lineData(before), typed));
   }
   moveEntity(index, by) {
     const entities = [...this.config.entities];
@@ -1226,7 +1389,7 @@ var SensorChartCardEditor = class extends i4 {
   }
   valueChanged(event) {
     const config = configOf(event.detail.value, this.config.entities);
-    const typed = ["title", "unit", "base_name", "hours_to_show", "hours_ahead", "decimals", ...SCALE_ENDS];
+    const typed = ["title", "unit", "base_name", "hours_to_show", "decimals", ...SCALE_ENDS];
     this.commit({ ...config, type: this.config.type }, typedOnly(config, this.config, typed));
   }
   commit(config, typed = false) {
@@ -1308,101 +1471,6 @@ var GestureDetector = class {
     this.tapTimer = void 0;
   }
 };
-
-// src/data.ts
-var MINUTE = 6e4;
-var HOUR = 60 * MINUTE;
-var DAY = 24 * HOUR;
-var MOST_RAW_POINTS = 600;
-function periodFor(hours, option = "auto") {
-  if (option !== "auto") return option;
-  if (hours <= 6) return "raw";
-  if (hours <= 48) return "5minute";
-  return hours <= 14 * 24 ? "hour" : "day";
-}
-function lengthOf(period) {
-  return { raw: 0, "5minute": 5 * MINUTE, hour: HOUR, day: DAY }[period];
-}
-function statisticPoints(rows, period, statistic, factor) {
-  const length = lengthOf(period);
-  const points = [];
-  let previous;
-  for (const row of rows) {
-    const value = row[statistic] ?? row.mean ?? row.state;
-    if (value === null || value === void 0) continue;
-    if (previous !== void 0 && row.start - previous > 2.5 * length) points.push([previous + length, null]);
-    points.push([row.start + length / 2, value * factor]);
-    previous = row.start;
-  }
-  return points;
-}
-function historyPoints(rows, start, factor) {
-  const points = rows.map((row) => [Math.max(start, (row.lc ?? row.lu) * 1e3), numberOf(row.s, factor)]);
-  return thin(points, MOST_RAW_POINTS);
-}
-function numberOf(state, factor = 1) {
-  if (state === null || state === void 0 || String(state).trim() === "") return null;
-  const value = Number(state);
-  return Number.isFinite(value) ? value * factor : null;
-}
-function thin(points, most) {
-  if (points.length <= most) return points;
-  const size = Math.ceil(points.length / (most / 2));
-  const ends = [0, points.length - 1];
-  const kept = [];
-  for (let from = 0; from < points.length; from += size) {
-    let low = -1;
-    let high = -1;
-    let gap = -1;
-    for (let i5 = from; i5 < Math.min(from + size, points.length); i5++) {
-      const value = points[i5][1];
-      if (value === null) {
-        gap = i5;
-        continue;
-      }
-      if (low < 0 || value < points[low][1]) low = i5;
-      if (high < 0 || value > points[high][1]) high = i5;
-    }
-    for (const i5 of [.../* @__PURE__ */ new Set([low, high, gap, ...ends.filter((end) => end >= from && end < from + size)])].filter((index) => index >= 0).sort((a3, b3) => a3 - b3))
-      kept.push(points[i5]);
-  }
-  return kept;
-}
-var TIME_KEYS = ["time", "datetime", "start", "timestamp"];
-function listPoints(list, factor) {
-  if (!Array.isArray(list)) return [];
-  const points = [];
-  for (const item of list) {
-    if (item === null || typeof item !== "object") continue;
-    const row = item;
-    const at = Array.isArray(item) ? item[0] : row[TIME_KEYS.find((key) => key in row) ?? ""];
-    const time = typeof at === "number" ? at < 1e11 ? at * 1e3 : at : Date.parse(String(at));
-    if (Number.isFinite(time)) points.push([time, numberOf(Array.isArray(item) ? item[1] : row.value, factor)]);
-  }
-  return points.sort((a3, b3) => a3[0] - b3[0]);
-}
-function nearest(points, time, reach) {
-  let best;
-  for (const point of points) {
-    if (point[1] === null || Math.abs(point[0] - time) > reach) continue;
-    if (!best || Math.abs(point[0] - time) < Math.abs(best[0] - time)) best = point;
-  }
-  return best;
-}
-function heldAt(points, time) {
-  const next = points.findIndex(([at]) => at > time);
-  const value = points[next < 0 ? points.length - 1 : next - 1]?.[1];
-  return value == null || next < 0 && points.at(-1)[0] < time ? void 0 : [time, value];
-}
-function peakOf(points) {
-  return points.reduce(
-    (best, point) => point[1] !== null && (!best || point[1] > best[1]) ? point : best,
-    void 0
-  );
-}
-function lastOf(points) {
-  return points.filter((point) => point[1] !== null).at(-1);
-}
 
 // src/look.ts
 var lookHeader = /* @__PURE__ */ (() => i`
@@ -1679,6 +1747,7 @@ var REFETCH_MS = 5 * MINUTE2;
 var REFETCH_DAY_MS = 30 * MINUTE2;
 var RETRY_MS = MINUTE2;
 var DEFAULT_HOURS = 24;
+var DEFAULT_HOURS_AHEAD = 24;
 var DEFAULT_ROWS = 2;
 var PADDING_PX = { wide: 32, narrow: 24 };
 var HEADER_PX = 32;
@@ -1756,6 +1825,10 @@ var SensorChartCard = class extends i4 {
     for (const entity of config.entities) {
       if (!entity || typeof entity.entity !== "string") refuse("invalid_entities");
       if (!optional(entity.factor, (factor) => factor !== 0) || !oneOf(entity.statistic, STATISTICS)) refuse("invalid_entities");
+      const forecast = entity.forecast ?? {};
+      if (typeof forecast !== "object" || !optional(forecast.factor, (factor) => factor !== 0) || !optional(forecast.hours_ahead, (hours) => hours >= 0) || !optional(forecast.hours_back, (hours) => hours >= 0)) {
+        refuse("invalid_configuration");
+      }
     }
     const limits = config.limits ?? [];
     if (!Array.isArray(limits) || limits.some((limit) => !isNumber(limit?.value))) refuse("invalid_limits");
@@ -1763,7 +1836,7 @@ var SensorChartCard = class extends i4 {
     const below = (low, high) => low == null || high == null || low < high;
     if (scale.some((end) => !optional(end, () => true))) refuse("invalid_scale");
     if (!below(config.soft_min, config.soft_max) || !below(config.hard_min, config.hard_max)) refuse("invalid_scale");
-    if (!optional(config.hours_to_show, (hours) => hours > 0) || !optional(config.hours_ahead, (hours) => hours >= 0) || !optional(config.decimals, (decimals) => decimals >= 0 && decimals <= 6) || !optional(config.chart_rows, (rows) => [1, 2, 3].includes(rows)) || !optional(config.chart_height, (height) => height > 0) || !oneOf(config.layout, LAYOUTS) || !oneOf(config.period, PERIODS)) {
+    if (!optional(config.hours_to_show, (hours) => hours > 0) || !optional(config.decimals, (decimals) => decimals >= 0 && decimals <= 6) || !optional(config.chart_rows, (rows) => [1, 2, 3].includes(rows)) || !optional(config.chart_height, (height) => height > 0) || !oneOf(config.layout, LAYOUTS) || !oneOf(config.period, PERIODS)) {
       refuse("invalid_configuration");
     }
     this.config = config;
@@ -1782,13 +1855,20 @@ var SensorChartCard = class extends i4 {
     return (this.config?.entities ?? []).filter((entity) => entity.entity);
   }
   get measured() {
-    return [...new Set(this.entities.filter((entity) => !entity.attribute).map((entity) => entity.entity))];
+    return [...new Set(this.entities.map((entity) => entity.entity))];
   }
   /** The one sensor whose reading stands at the title's right, when every measured line is of the same one. */
   get mainEntity() {
     if (this.measured.length > 1) return void 0;
-    const lines = this.entities.filter((entity) => !entity.attribute);
-    return lines.find((entity) => !entity.faint) ?? lines[0] ?? (this.entities.length === 1 ? this.entities[0] : void 0);
+    return this.entities.find((entity) => !entity.faint) ?? this.entities[0];
+  }
+  /** The forecasts that can be drawn. One without an attribute is still being set up in the editor. */
+  get forecasts() {
+    return this.entities.flatMap(({ forecast }) => forecast?.attribute ? [forecast] : []);
+  }
+  /** How far past now the chart reaches, for the forecast that goes the furthest. */
+  get hoursAhead() {
+    return Math.max(0, ...this.forecasts.map((forecast) => forecast.hours_ahead ?? DEFAULT_HOURS_AHEAD));
   }
   get hasValues() {
     return this.layoutName === "values" && !this.mainEntity;
@@ -1797,11 +1877,11 @@ var SensorChartCard = class extends i4 {
   get hasSub() {
     if (this.layoutName === "values" || !this.mainEntity) return false;
     const named = !!this.config?.base_name || !!this.config?.limits?.some((limit) => limit.name);
-    return !!this.config?.color_by_limits && named || this.entities.some((entity) => entity.attribute);
+    return !!this.config?.color_by_limits && named || this.forecasts.length > 0;
   }
   /** Whether the names layout has anything to name. One plain line has its name in the title. */
   get hasNames() {
-    return this.layoutName === "names" && (this.entities.length > 1 || !this.mainEntity || this.limits.length > 0);
+    return this.layoutName === "names" && (this.entities.length > 1 || this.forecasts.length > 0 || !this.mainEntity || this.limits.length > 0);
   }
   /** The card's height in pixels: its rows', or with a chart height in pixels what its parts add up to. */
   get heightPx() {
@@ -1838,7 +1918,8 @@ var SensorChartCard = class extends i4 {
     if (changed.size > 1 || !changed.has("hass")) return true;
     const old = changed.get("hass");
     if (!old || !this.hass || old.language !== this.hass.language || old.themes !== this.hass.themes) return true;
-    return this.entities.some(({ entity }) => old.states[entity] !== this.hass.states[entity]);
+    const shown = [...this.measured, ...this.forecasts.flatMap(({ entity }) => entity || [])];
+    return shown.some((entity) => old.states[entity] !== this.hass.states[entity]);
   }
   /** Fetches the points again once they are old enough. The first fetch is the first update's. */
   refetch() {
@@ -1937,37 +2018,54 @@ var SensorChartCard = class extends i4 {
   }
   /** The start and the end of the time drawn. Days are drawn whole. */
   get span() {
-    const ahead = this.now + (this.config?.hours_ahead ?? 0) * HOUR3;
+    const ahead = this.now + this.hoursAhead * HOUR3;
     const start = this.now - this.hours * HOUR3;
     if (this.period !== "day") return [start, ahead];
     return [new Date(start).setHours(0, 0, 0, 0), Math.max(ahead, new Date(this.now).setHours(24, 0, 0, 0))];
   }
   lines() {
     const colors = this.hass.themes?.darkMode ? COLORS_DARK : COLORS_LIGHT;
-    const [start, end] = this.span;
+    const [start] = this.span;
     const lines = [];
     let next = 0;
     for (const config of this.entities) {
       const entity = this.hass.states[config.entity];
       const factor = config.factor ?? 1;
-      const dashed = !!config.attribute;
       const before = lines.at(-1);
-      const shares = before && !before.dashed && (dashed || config.faint && before.config.entity === config.entity);
+      const shares = before && config.faint && before.config.entity === config.entity;
       const plain = config.faint && this.config.color_by_limits;
       const color = config.color ? cssColor(config.color) : plain ? "var(--secondary-text-color)" : shares ? before.color : colors[next++] ?? "var(--secondary-text-color)";
-      let points;
-      if (config.attribute) {
-        points = listPoints(entity?.attributes[config.attribute], factor).filter(([time]) => time > this.now && time <= end);
-        const last = before && !before.dashed ? lastOf(before.points) : void 0;
-        if (last && points.length && this.measured.length === 1 && this.now - last[0] < 3 * HOUR3) points.unshift(last);
-      } else {
-        points = this.fetchedPoints(config, start);
-      }
-      const held = !dashed && !!this.rows.get(config.entity)?.history;
-      const value = dashed ? points.at(-1)?.[1] ?? null : numberOf(entity?.state, factor);
-      lines.push({ config, name: config.name || this.entityName(config.entity), color, points, value, dashed, held });
+      const line = {
+        config,
+        entity: config.entity,
+        name: config.name || this.entityName(config.entity),
+        color,
+        points: this.fetchedPoints(config, start),
+        value: numberOf(entity?.state, factor),
+        dashed: false,
+        joined: false,
+        held: !!this.rows.get(config.entity)?.history
+      };
+      lines.push(line);
+      if (config.forecast?.attribute) lines.push(this.forecastOf(line, config.forecast, start));
     }
     return lines;
+  }
+  /** A line's forecast, in the line's colour. */
+  forecastOf(line, forecast, start) {
+    const own = line.config.entity;
+    const entity = forecast.entity || own;
+    const factor = forecast.factor ?? (entity === own ? line.config.factor ?? 1 : 1);
+    const from = Math.max(start, this.now - (forecast.hours_back ?? 0) * HOUR3);
+    const to = this.now + (forecast.hours_ahead ?? DEFAULT_HOURS_AHEAD) * HOUR3;
+    const points = listPoints(this.hass.states[entity]?.attributes[forecast.attribute], factor, forecast.value || void 0).filter(
+      ([time]) => time > from && time <= to
+    );
+    const last = lastOf(line.points);
+    const joined = !!last && !!points.length && points[0][0] > this.now && this.now - last[0] < 3 * HOUR3;
+    if (joined) points.unshift(last);
+    const name = this.forecasts.length > 1 ? this.format("common.forecast_of", { name: line.name }) : this.text("common.forecast");
+    return { ...line, entity, name, points, value: lastOf(points)?.[1] ?? null, dashed: true, joined, held: false };
   }
   /** A sensor's fetched rows as points, in the line's own units. */
   fetchedPoints({ entity, factor = 1, statistic = "mean" }, start) {
@@ -2111,7 +2209,7 @@ var SensorChartCard = class extends i4 {
     const y3 = (value) => height - 2 - (value - scale.min) / (scale.max - scale.min) * (height - 2 - top);
     const across = (value, kind, style = "") => w`<line class=${kind} style=${style} x1="0" x2=${width} y1=${y3(value)} y2=${y3(value)} />`;
     const byLimits = this.config.color_by_limits && limits.length > 0;
-    const ahead = end > this.now && (this.config.hours_ahead ?? 0) > 0 ? x2(this.now) : void 0;
+    const ahead = end > this.now && this.hoursAhead > 0 ? x2(this.now) : void 0;
     return b2`<svg width=${width} height=${height} aria-hidden="true">
                 <defs>
                     <clipPath id="within"><rect x="0" y=${top - 1} width=${width} height=${height - top + 1} /></clipPath>
@@ -2246,7 +2344,7 @@ var SensorChartCard = class extends i4 {
         const value = this.mainEntity ? last : line.value;
         const byLimits = this.config.color_by_limits && !line.config.faint;
         const color = byLimits ? this.limitColor(levelOf(last, this.limits)) : line.color;
-        add(last, line.name, value, this.swatch({ ...line, color }), line.config.entity);
+        add(last, line.name, value, this.swatch({ ...line, color }), line.entity);
       }
     }
     const beyond = limitBeyond(scale, this.limits)?.limit;
@@ -2288,7 +2386,7 @@ var SensorChartCard = class extends i4 {
     const [start, end] = this.span;
     const reach = Math.max(lengthOf(this.period), (end - start) / 60);
     return lines.flatMap((line) => {
-      const points = line.dashed ? line.points.filter(([at]) => at > this.now) : line.points;
+      const points = line.joined ? line.points.slice(1) : line.points;
       const point = line.held ? heldAt(points, time) : nearest(points, time, reach);
       return point ? [{ line, point }] : [];
     });

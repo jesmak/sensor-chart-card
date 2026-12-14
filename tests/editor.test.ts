@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { configOf, formData, tidyEntity } from "../src/editor";
+import { configOf, formData, lineData, lineOf } from "../src/editor";
 
 const type = "custom:sensor-chart-card";
 const entities = [{ entity: "sensor.dust" }];
@@ -32,11 +32,26 @@ describe("the editor's data", () => {
     });
 
     it("leaves a line's defaults out, and keeps its entity while empty", () => {
-        expect(tidyEntity({ entity: "", statistic: "mean", factor: 1, faint: false, name: "" })).toEqual({ entity: "" });
-        expect(tidyEntity({ entity: "sensor.dust", statistic: "max", factor: 0.1 })).toEqual({
+        expect(lineOf({ entity: "", statistic: "mean", factor: 1, faint: false, name: "" })).toEqual({ entity: "" });
+        expect(lineOf({ entity: "sensor.dust", statistic: "max", factor: 0.1 })).toEqual({
             entity: "sensor.dust",
             statistic: "max",
             factor: 0.1,
         });
+    });
+
+    it("takes a line's forecast apart for the form and puts it back, without the defaults", () => {
+        const forecast = { entity: "sensor.later", attribute: "hours", value: "gust", hours_back: 3 };
+        const line = { entity: "sensor.wind", forecast, name: "Wind" };
+        const data = lineData(line, ["speed", "gust"]);
+        expect(data).toMatchObject({ forecast: true, forecast_attribute: "hours", forecast_hours_ahead: 24, forecast_value: "gust" });
+        expect(lineOf(data, ["speed", "gust"])).toEqual(line);
+        expect(lineOf({ ...data, forecast_value: "speed" }, ["speed", "gust"]).forecast).not.toHaveProperty("value");
+    });
+
+    it("keeps a forecast just turned on, and drops all of one turned off", () => {
+        expect(lineOf({ ...lineData({ entity: "sensor.wind" }), forecast: true })).toEqual({ entity: "sensor.wind", forecast: {} });
+        const on = lineData({ entity: "sensor.wind", forecast: { attribute: "hours" } });
+        expect(lineOf({ ...on, forecast: false })).toEqual({ entity: "sensor.wind" });
     });
 });

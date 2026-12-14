@@ -29,8 +29,23 @@ export interface EntityConfig {
     statistic?: Statistic;
     /** Drawn thinner and paler, as a background to the others. */
     faint?: boolean;
-    /** An attribute that holds a list of times and values, drawn dashed in place of the sensor's history. */
+    forecast?: ForecastConfig;
+}
+
+/** What a line's sensor is expected to be, drawn dashed in the line's colour. Nothing is drawn before an attribute is set. */
+export interface ForecastConfig {
+    /** The entity with the attribute, when it isn't the line's own. */
+    entity?: string;
+    /** An attribute that holds a list of times and values. */
     attribute?: string;
+    /** Which of the numbers in the list's items is drawn, when they have several. */
+    value?: string;
+    /** The line's own factor by default, or 1 with an entity of its own. */
+    factor?: number;
+    /** How far past now the forecast is drawn, which the chart then reaches too. */
+    hours_ahead?: number;
+    /** How far back from now it is drawn over the measured line. */
+    hours_back?: number;
 }
 
 export interface LimitConfig {
@@ -46,8 +61,6 @@ export interface SensorChartCardConfig extends ActionsConfig {
     icon?: string;
     entities: EntityConfig[];
     hours_to_show?: number;
-    /** How far past now the chart reaches, for a forecast. */
-    hours_ahead?: number;
     period?: PeriodOption;
     unit?: string;
     decimals?: number;

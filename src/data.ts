@@ -91,16 +91,29 @@ export function thin(points: Point[], most: number): Point[] {
 
 const TIME_KEYS = ["time", "datetime", "start", "timestamp"];
 
-/** An attribute's list as points in time order: `[time, value]` pairs, or objects with a time and a `value`. */
-export function listPoints(list: unknown, factor: number): Point[] {
+/** The keys of a list's objects that hold numbers other than times, the one drawn by default first: `value`, or else the first there is. */
+export function numberKeys(list: unknown): string[] {
+    if (!Array.isArray(list)) return [];
+    const keys = new Set<string>();
+    for (const item of list) {
+        if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+        for (const [key, value] of Object.entries(item)) {
+            if (!TIME_KEYS.includes(key) && key !== "end" && typeof value !== "boolean" && numberOf(value) !== null) keys.add(key);
+        }
+    }
+    return [...keys].sort((a, b) => Number(b === "value") - Number(a === "value"));
+}
+
+/** An attribute's list as points in time order: `[time, value]` pairs, or objects with a time and a number under `key`. */
+export function listPoints(list: unknown, factor: number, key = numberKeys(list)[0] ?? "value"): Point[] {
     if (!Array.isArray(list)) return [];
     const points: Point[] = [];
     for (const item of list) {
         if (item === null || typeof item !== "object") continue;
         const row = item as Record<string, unknown>;
-        const at = Array.isArray(item) ? item[0] : row[TIME_KEYS.find((key) => key in row) ?? ""];
+        const at = Array.isArray(item) ? item[0] : row[TIME_KEYS.find((name) => name in row) ?? ""];
         const time = typeof at === "number" ? (at < 1e11 ? at * 1000 : at) : Date.parse(String(at));
-        if (Number.isFinite(time)) points.push([time, numberOf(Array.isArray(item) ? item[1] : row.value, factor)]);
+        if (Number.isFinite(time)) points.push([time, numberOf(Array.isArray(item) ? item[1] : row[key], factor)]);
     }
     return points.sort((a, b) => a[0] - b[0]);
 }

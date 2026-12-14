@@ -17,7 +17,7 @@ import { browserLanguage, translate } from "./localize/localize";
 import { columnsOf, inScale, levelOf, limitBeyond, scaleOf, sortedLimits, spread, timeTicks, wrappedWidth } from "./scale";
 import type { Scale } from "./scale";
 import { LAYOUTS, PERIODS, STATISTICS } from "./types";
-import type { EntityConfig, Layout, LimitConfig, Period, SensorChartCardConfig } from "./types";
+import type { EntityConfig, ForecastConfig, Layout, LimitConfig, Period, SensorChartCardConfig } from "./types";
 
 /** Replaced at build time with the version in package.json. */
 declare const __CARD_VERSION__: string;
@@ -57,6 +57,7 @@ const REFETCH_DAY_MS = 30 * MINUTE;
 const RETRY_MS = MINUTE;
 
 const DEFAULT_HOURS = 24;
+const DEFAULT_HOURS_AHEAD = 24;
 const DEFAULT_ROWS = 2;
 
 /** The heights of the card's fixed parts, in pixels: both paddings, the header, the line or the values under it, and the axis. */
@@ -94,12 +95,16 @@ const BASE_COLOR = "var(--success-color, #43a047)";
 /** A line with all that drawing it takes. */
 interface Line {
     config: EntityConfig;
+    /** What a tap on it opens: the line's sensor, or the entity its forecast comes from. */
+    entity: string;
     name: string;
     color: string;
     points: Point[];
     /** The sensor's reading now, or a forecast's last value. */
     value: number | null;
     dashed: boolean;
+    /** A forecast that starts from the measured line's last point, which is not its own. */
+    joined: boolean;
     /** Raw readings, each of which holds until the next one. */
     held: boolean;
 }
@@ -178,6 +183,15 @@ export class SensorChartCard extends LitElement {
             // A line whose sensor is still to be picked, as in the editor, is left out rather than refused.
             if (!entity || typeof entity.entity !== "string") refuse("invalid_entities");
             if (!optional(entity.factor, (factor) => factor !== 0) || !oneOf(entity.statistic, STATISTICS)) refuse("invalid_entities");
+            const forecast = entity.forecast ?? {};
+            if (
+                typeof forecast !== "object" ||
+                !optional(forecast.factor, (factor) => factor !== 0) ||
+                !optional(forecast.hours_ahead, (hours) => hours >= 0) ||
+                !optional(forecast.hours_back, (hours) => hours >= 0)
+            ) {
+                refuse("invalid_configuration");
+            }
         }
         const limits = config.limits ?? [];
         if (!Array.isArray(limits) || limits.some((limit) => !isNumber(limit?.value))) refuse("invalid_limits");
@@ -187,7 +201,6 @@ export class SensorChartCard extends LitElement {
         if (!below(config.soft_min, config.soft_max) || !below(config.hard_min, config.hard_max)) refuse("invalid_scale");
         if (
             !optional(config.hours_to_show, (hours) => hours > 0) ||
-            !optional(config.hours_ahead, (hours) => hours >= 0) ||
             !optional(config.decimals, (decimals) => decimals >= 0 && decimals <= 6) ||
             !optional(config.chart_rows, (rows) => [1, 2, 3].includes(rows)) ||
             !optional(config.chart_height, (height) => height > 0) ||
@@ -217,14 +230,23 @@ export class SensorChartCard extends LitElement {
     }
 
     private get measured(): string[] {
-        return [...new Set(this.entities.filter((entity) => !entity.attribute).map((entity) => entity.entity))];
+        return [...new Set(this.entities.map((entity) => entity.entity))];
     }
 
     /** The one sensor whose reading stands at the title's right, when every measured line is of the same one. */
     private get mainEntity(): EntityConfig | undefined {
         if (this.measured.length > 1) return undefined;
-        const lines = this.entities.filter((entity) => !entity.attribute);
-        return lines.find((entity) => !entity.faint) ?? lines[0] ?? (this.entities.length === 1 ? this.entities[0] : undefined);
+        return this.entities.find((entity) => !entity.faint) ?? this.entities[0];
+    }
+
+    /** The forecasts that can be drawn. One without an attribute is still being set up in the editor. */
+    private get forecasts(): ForecastConfig[] {
+        return this.entities.flatMap(({ forecast }) => (forecast?.attribute ? [forecast] : []));
+    }
+
+    /** How far past now the chart reaches, for the forecast that goes the furthest. */
+    private get hoursAhead(): number {
+        return Math.max(0, ...this.forecasts.map((forecast) => forecast.hours_ahead ?? DEFAULT_HOURS_AHEAD));
     }
 
     private get hasValues(): boolean {
@@ -235,12 +257,15 @@ export class SensorChartCard extends LitElement {
     private get hasSub(): boolean {
         if (this.layoutName === "values" || !this.mainEntity) return false;
         const named = !!this.config?.base_name || !!this.config?.limits?.some((limit) => limit.name);
-        return (!!this.config?.color_by_limits && named) || this.entities.some((entity) => entity.attribute);
+        return (!!this.config?.color_by_limits && named) || this.forecasts.length > 0;
     }
 
     /** Whether the names layout has anything to name. One plain line has its name in the title. */
     private get hasNames(): boolean {
-        return this.layoutName === "names" && (this.entities.length > 1 || !this.mainEntity || this.limits.length > 0);
+        return (
+            this.layoutName === "names" &&
+            (this.entities.length > 1 || this.forecasts.length > 0 || !this.mainEntity || this.limits.length > 0)
+        );
     }
 
     /** The card's height in pixels: its rows', or with a chart height in pixels what its parts add up to. */
@@ -287,7 +312,8 @@ export class SensorChartCard extends LitElement {
         if (changed.size > 1 || !changed.has("hass")) return true;
         const old = changed.get("hass") as HomeAssistant | undefined;
         if (!old || !this.hass || old.language !== this.hass.language || old.themes !== this.hass.themes) return true;
-        return this.entities.some(({ entity }) => old.states[entity] !== this.hass!.states[entity]);
+        const shown = [...this.measured, ...this.forecasts.flatMap(({ entity }) => entity || [])];
+        return shown.some((entity) => old.states[entity] !== this.hass!.states[entity]);
     }
 
     /** Fetches the points again once they are old enough. The first fetch is the first update's. */
@@ -398,7 +424,7 @@ export class SensorChartCard extends LitElement {
 
     /** The start and the end of the time drawn. Days are drawn whole. */
     private get span(): [number, number] {
-        const ahead = this.now + (this.config?.hours_ahead ?? 0) * HOUR;
+        const ahead = this.now + this.hoursAhead * HOUR;
         const start = this.now - this.hours * HOUR;
         if (this.period !== "day") return [start, ahead];
         return [new Date(start).setHours(0, 0, 0, 0), Math.max(ahead, new Date(this.now).setHours(24, 0, 0, 0))];
@@ -406,16 +432,15 @@ export class SensorChartCard extends LitElement {
 
     private lines(): Line[] {
         const colors = this.hass!.themes?.darkMode ? COLORS_DARK : COLORS_LIGHT;
-        const [start, end] = this.span;
+        const [start] = this.span;
         const lines: Line[] = [];
         let next = 0;
         for (const config of this.entities) {
             const entity = this.hass!.states[config.entity];
             const factor = config.factor ?? 1;
-            const dashed = !!config.attribute;
-            // A forecast belongs to the line before it and takes its colour, as does the paler line of the same sensor.
+            // The paler line of the same sensor takes the colour of the line before it.
             const before = lines.at(-1);
-            const shares = before && !before.dashed && (dashed || (config.faint && before.config.entity === config.entity));
+            const shares = before && config.faint && before.config.entity === config.entity;
             // Beside a line coloured by the limits, a colour of its own would read as one of theirs.
             const plain = config.faint && this.config!.color_by_limits;
             const color = config.color
@@ -425,20 +450,39 @@ export class SensorChartCard extends LitElement {
                   : shares
                     ? before.color
                     : (colors[next++] ?? "var(--secondary-text-color)");
-            let points: Point[];
-            if (config.attribute) {
-                points = listPoints(entity?.attributes[config.attribute], factor).filter(([time]) => time > this.now && time <= end);
-                const last = before && !before.dashed ? lastOf(before.points) : undefined;
-                // The line starts where the measured one ends, so the two meet at now.
-                if (last && points.length && this.measured.length === 1 && this.now - last[0] < 3 * HOUR) points.unshift(last);
-            } else {
-                points = this.fetchedPoints(config, start);
-            }
-            const held = !dashed && !!this.rows.get(config.entity)?.history;
-            const value = dashed ? (points.at(-1)?.[1] ?? null) : numberOf(entity?.state, factor);
-            lines.push({ config, name: config.name || this.entityName(config.entity), color, points, value, dashed, held });
+            const line: Line = {
+                config,
+                entity: config.entity,
+                name: config.name || this.entityName(config.entity),
+                color,
+                points: this.fetchedPoints(config, start),
+                value: numberOf(entity?.state, factor),
+                dashed: false,
+                joined: false,
+                held: !!this.rows.get(config.entity)?.history,
+            };
+            lines.push(line);
+            if (config.forecast?.attribute) lines.push(this.forecastOf(line, config.forecast, start));
         }
         return lines;
+    }
+
+    /** A line's forecast, in the line's colour. */
+    private forecastOf(line: Line, forecast: ForecastConfig, start: number): Line {
+        const own = line.config.entity;
+        const entity = forecast.entity || own;
+        const factor = forecast.factor ?? (entity === own ? (line.config.factor ?? 1) : 1);
+        const from = Math.max(start, this.now - (forecast.hours_back ?? 0) * HOUR);
+        const to = this.now + (forecast.hours_ahead ?? DEFAULT_HOURS_AHEAD) * HOUR;
+        const points = listPoints(this.hass!.states[entity]?.attributes[forecast.attribute!], factor, forecast.value || undefined).filter(
+            ([time]) => time > from && time <= to,
+        );
+        // With nothing of its own before now, it starts where the measured line ends, so the two meet.
+        const last = lastOf(line.points);
+        const joined = !!last && !!points.length && points[0]![0] > this.now && this.now - last[0] < 3 * HOUR;
+        if (joined) points.unshift(last);
+        const name = this.forecasts.length > 1 ? this.format("common.forecast_of", { name: line.name }) : this.text("common.forecast");
+        return { ...line, entity, name, points, value: lastOf(points)?.[1] ?? null, dashed: true, joined, held: false };
     }
 
     /** A sensor's fetched rows as points, in the line's own units. */
@@ -611,7 +655,7 @@ export class SensorChartCard extends LitElement {
             svg`<line class=${kind} style=${style} x1="0" x2=${width} y1=${y(value)} y2=${y(value)} />`;
         const byLimits = this.config!.color_by_limits && limits.length > 0;
         // Right before now, so a forecast's ground starts where the measured line ends.
-        const ahead = end > this.now && (this.config!.hours_ahead ?? 0) > 0 ? x(this.now) : undefined;
+        const ahead = end > this.now && this.hoursAhead > 0 ? x(this.now) : undefined;
         return html`<svg width=${width} height=${height} aria-hidden="true">
                 <defs>
                     <clipPath id="within"><rect x="0" y=${top - 1} width=${width} height=${height - top + 1} /></clipPath>
@@ -780,7 +824,7 @@ export class SensorChartCard extends LitElement {
                 const value = this.mainEntity ? last : line.value;
                 const byLimits = this.config!.color_by_limits && !line.config.faint;
                 const color = byLimits ? this.limitColor(levelOf(last, this.limits)) : line.color;
-                add(last, line.name, value, this.swatch({ ...line, color }), line.config.entity);
+                add(last, line.name, value, this.swatch({ ...line, color }), line.entity);
             }
         }
         const beyond = limitBeyond(scale, this.limits)?.limit;
@@ -829,8 +873,7 @@ export class SensorChartCard extends LitElement {
         const [start, end] = this.span;
         const reach = Math.max(lengthOf(this.period), (end - start) / 60);
         return lines.flatMap((line) => {
-            // Where the forecast starts from the measured line's last point, that point is the measured line's.
-            const points = line.dashed ? line.points.filter(([at]) => at > this.now) : line.points;
+            const points = line.joined ? line.points.slice(1) : line.points;
             const point = line.held ? heldAt(points, time) : nearest(points, time, reach);
             return point ? [{ line, point }] : [];
         });
