@@ -5,6 +5,29 @@ forecast after now.
 
 [![GitHub Release][releases-shield]][releases] [![GitHub Release Date][release-date-shield]][releases] [![Downloads][downloads-shield]][releases] [![Marketplace][marketplace-shield]][marketplace] [![License][license-shield]](LICENSE)
 
+<p>
+  <img
+    src="https://raw.githubusercontent.com/jesmak/sensor-chart-card/main/docs/images/air-quality-light.png#gh-light-mode-only"
+    width="400"
+    alt="PM10 over a month, each day's highest hour coloured by the limit it reached, the daily mean as a faint line behind it"
+  />
+  <img
+    src="https://raw.githubusercontent.com/jesmak/sensor-chart-card/main/docs/images/air-quality-dark.png#gh-dark-mode-only"
+    width="400"
+    alt="PM10 over a month, each day's highest hour coloured by the limit it reached, the daily mean as a faint line behind it"
+  />
+  <img
+    src="https://raw.githubusercontent.com/jesmak/sensor-chart-card/main/docs/images/sea-level-light.png#gh-light-mode-only"
+    width="400"
+    alt="A sea level measured over two days and its forecast for the next two, dashed, with the forecast's peak under the title"
+  />
+  <img
+    src="https://raw.githubusercontent.com/jesmak/sensor-chart-card/main/docs/images/sea-level-dark.png#gh-dark-mode-only"
+    width="400"
+    alt="A sea level measured over two days and its forecast for the next two, dashed, with the forecast's peak under the title"
+  />
+</p>
+
 ## What is it?
 
 A chart card for anything Home Assistant records as a number, such as a temperature, air quality, a water level or
