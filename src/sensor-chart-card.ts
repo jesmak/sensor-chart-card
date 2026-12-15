@@ -554,24 +554,26 @@ export class SensorChartCard extends LitElement {
         const drawn = lines.flatMap((line) => line.points.map((point) => point[1])).filter((value) => value !== null);
         const scale = scaleOf(drawn, this.config, this.plotHeight < 90 ? 2 : 4);
         const chart = this.config.chart_height;
-        return html`<ha-card class="${this.narrow ? "narrow" : ""}" style="height: ${this.heightPx}px">
-            ${this.header(lines)} ${this.hasSub ? html`<div class="look-sub sub">${this.sub(lines, scale)}</div>` : nothing}
-            ${this.hasValues ? html`<div class="readings" style="grid-template-columns: ${this.columns || "none"}">${this.valued(lines).map((line) => this.readingOf(line, scale))}</div>` : nothing}
-            <div class="frame" style=${chart === undefined ? nothing : `flex: 0 0 ${chart}px`}>
-                <div
-                    class="look-plot"
-                    @pointermove=${(event: PointerEvent) => this.point(event, lines)}
-                    @pointerdown=${(event: PointerEvent) => this.point(event, lines)}
-                    @pointerleave=${(event: PointerEvent) => event.pointerType === "mouse" && (this.hover = undefined)}
-                >
-                    ${this.low && drawn.length ? html`<div class="axis inside">${this.axis(start, end)}</div>` : nothing}
-                    ${drawn.length ? (this.plotWidth ? this.plot(lines, scale, start, end) : nothing) : this.message()}
+        return html`<ha-card class="${this.narrow ? "narrow" : ""}" style="height: ${this.heightPx}px"
+            ><div class="content">
+                ${this.header(lines)} ${this.hasSub ? html`<div class="look-sub sub">${this.sub(lines, scale)}</div>` : nothing}
+                ${this.hasValues ? html`<div class="readings" style="grid-template-columns: ${this.columns || "none"}">${this.valued(lines).map((line) => this.readingOf(line, scale))}</div>` : nothing}
+                <div class="frame" style=${chart === undefined ? nothing : `flex: 0 0 ${chart}px`}>
+                    <div
+                        class="look-plot"
+                        @pointermove=${(event: PointerEvent) => this.point(event, lines)}
+                        @pointerdown=${(event: PointerEvent) => this.point(event, lines)}
+                        @pointerleave=${(event: PointerEvent) => event.pointerType === "mouse" && (this.hover = undefined)}
+                    >
+                        ${this.low && drawn.length ? html`<div class="axis inside">${this.axis(start, end)}</div>` : nothing}
+                        ${drawn.length ? (this.plotWidth ? this.plot(lines, scale, start, end) : nothing) : this.message()}
+                    </div>
+                    ${this.hasNames ? html`<div class="names-column" style="width: ${this.namesWidth}px">${this.names(lines, scale)}</div>` : nothing}
+                    ${this.tip(lines, scale, start, end)}
                 </div>
-                ${this.hasNames ? html`<div class="names-column" style="width: ${this.namesWidth}px">${this.names(lines, scale)}</div>` : nothing}
-                ${this.tip(lines, scale, start, end)}
-            </div>
-            ${this.low ? nothing : html`<div class="axis">${this.axis(start, end)}</div>`}
-        </ha-card>`;
+                ${this.low ? nothing : html`<div class="axis">${this.axis(start, end)}</div>`}
+            </div></ha-card
+        >`;
     }
 
     /** The icon, the title and the one sensor's reading. With nothing to hold, the row is left out and the chart has its room. */
@@ -1122,12 +1124,26 @@ export class SensorChartCard extends LitElement {
                     box-sizing: border-box;
                     display: flex;
                     flex-direction: column;
-                    padding: calc(16px - var(--ha-card-border-width, 1px));
                     transition: none;
                 }
 
-                ha-card.narrow {
-                    padding: calc(12px - var(--ha-card-border-width, 1px));
+                /*
+                 * The padding is 16 px with the card's border, and 12 px on a narrow card. The border is taken off in the
+                 * margin, as a panel view and some themes set its width to a 0 without a unit. That makes the sum invalid,
+                 * which leaves a margin at 0 but would leave the padding at 0 too.
+                 */
+                .content {
+                    box-sizing: border-box;
+                    flex: 1 1 auto;
+                    min-height: 0;
+                    display: flex;
+                    flex-direction: column;
+                    margin: calc(0px - var(--ha-card-border-width, 1px));
+                    padding: 16px;
+                }
+
+                .narrow .content {
+                    padding: 12px;
                 }
 
                 small {
