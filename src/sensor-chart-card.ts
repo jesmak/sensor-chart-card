@@ -692,6 +692,7 @@ export class SensorChartCard extends LitElement {
         const ahead = end > this.now && this.hoursAhead > 0 ? x(this.now) : undefined;
         const nowLine = this.config!.now_line !== false;
         const ground = this.config!.future_background !== false;
+        const zoned = zones ? this.zonePlates(inView, y, floor, legend ? this.legendHeight + 5 : 1, drawn) : undefined;
         return html`<svg width=${width} height=${height} aria-hidden="true">
                 <defs>
                     <clipPath id="within"><rect x="0" y=${top - 1} width=${width} height=${height - top + 1} /></clipPath>
@@ -722,7 +723,7 @@ export class SensorChartCard extends LitElement {
                 </g>
                 ${this.hover === undefined ? nothing : svg`<line class="pointer" x1=${x(this.hover)} x2=${x(this.hover)} y1="0" y2=${height} />`}
             </svg>
-            ${zones ? this.zonePlates(inView, y, floor, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y, floor, top)}
+            ${this.scalePlates(scale, grid, inView, y, floor, top, zoned?.side === "left" ? zoned.tops : [])} ${zoned?.plates}
             ${this.layoutName === "names" ? nothing : this.beyond(scale, limits, legend, floor, y, drawn)}
             ${legend ? html`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : nothing}>${this.valued(lines).map((line) => this.legendItem(line, scale))}</div>` : nothing}`;
     }
@@ -780,23 +781,27 @@ export class SensorChartCard extends LitElement {
         return crossed(other) < crossed(usual) ? other : usual;
     }
 
-    /** Each zone's number and name over its lower edge, the lower zone's first where two don't fit. */
+    /** Each zone's number and name over its lower edge, the lower zone's first where two don't fit, with where they went. */
     private zonePlates(
         inView: (LimitConfig & { level: number })[],
         y: (value: number) => number,
         height: number,
         roof: number,
         drawn: ReturnType<typeof pixels>[],
-    ): TemplateResult[] {
+    ): { side: "left" | "right"; tops: number[]; plates: TemplateResult[] } {
         let last = Infinity;
-        const plates = inView.flatMap(({ value, name, level }) => {
+        const placed = inView.flatMap(({ value, name, level }) => {
             const top = Math.max(roof, y(value) - PLATE_PX);
             if (last - top < PLATE_PX || top + PLATE_PX > height) return [];
             last = top;
             return [{ level, top, text: `${this.limitNumber(value)} ${name || this.unit}` }];
         });
-        const side = this.freerSide("left", plates, drawn);
-        return plates.map(({ level, top, text }) => this.limitPlate(level, text, `${side}: 3px; top: ${top}px`));
+        const side = this.freerSide("left", placed, drawn);
+        return {
+            side,
+            tops: placed.map(({ top }) => top),
+            plates: placed.map(({ level, top, text }) => this.limitPlate(level, text, `${side}: 3px; top: ${top}px`)),
+        };
     }
 
     private limitPlate(level: number, text: string, style: string): TemplateResult {
@@ -805,23 +810,29 @@ export class SensorChartCard extends LitElement {
         >`;
     }
 
-    /** The scale's numbers under their lines, the unit once at the top, and with the values layout the limits' numbers. */
+    /**
+     * The scale's numbers under the grid's lines, the unit once at the top, and with the values layout the limits' numbers.
+     * A number gives way to a plate already at the left, whose top is in `taken`.
+     */
     private scalePlates(
         scale: Scale,
+        grid: number[],
         inView: (LimitConfig & { level: number })[],
         y: (value: number) => number,
         height: number,
         roof: number,
+        taken: number[],
     ): TemplateResult[] {
         const marked = this.layoutName === "values" ? inView : [];
         const placed: { tick: number; top: number }[] = [];
-        for (const tick of scale.ticks) {
+        for (const tick of grid) {
             const under = y(tick) + 2;
             // In the lowest chart a number a little short of room sits on its line, as it may be the only one.
             const top = this.low && under - (height - PLATE_PX) <= PLATE_PX / 2 ? Math.min(under, height - PLATE_PX) : under;
             const last = placed.at(-1);
             if (top < roof - 2 || top + PLATE_PX > height || (last && last.top - top < PLATE_PX)) continue;
             if (marked.some(({ value }) => Math.abs(y(value) - y(tick)) < PLATE_PX)) continue;
+            if (taken.some((other) => Math.abs(other - top) < PLATE_PX)) continue;
             placed.push({ tick, top });
         }
         let last = Infinity;

@@ -2239,6 +2239,7 @@ var SensorChartCard = class extends i4 {
     const ahead = end > this.now && this.hoursAhead > 0 ? x2(this.now) : void 0;
     const nowLine = this.config.now_line !== false;
     const ground = this.config.future_background !== false;
+    const zoned = zones ? this.zonePlates(inView, y3, floor, legend ? this.legendHeight + 5 : 1, drawn) : void 0;
     return b2`<svg width=${width} height=${height} aria-hidden="true">
                 <defs>
                     <clipPath id="within"><rect x="0" y=${top - 1} width=${width} height=${height - top + 1} /></clipPath>
@@ -2260,7 +2261,7 @@ var SensorChartCard = class extends i4 {
                 </g>
                 ${this.hover === void 0 ? A : w`<line class="pointer" x1=${x2(this.hover)} x2=${x2(this.hover)} y1="0" y2=${height} />`}
             </svg>
-            ${zones ? this.zonePlates(inView, y3, floor, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y3, floor, top)}
+            ${this.scalePlates(scale, grid, inView, y3, floor, top, zoned?.side === "left" ? zoned.tops : [])} ${zoned?.plates}
             ${this.layoutName === "names" ? A : this.beyond(scale, limits, legend, floor, y3, drawn)}
             ${legend ? b2`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : A}>${this.valued(lines).map((line) => this.legendItem(line, scale))}</div>` : A}`;
   }
@@ -2306,33 +2307,41 @@ var SensorChartCard = class extends i4 {
     const other = usual === "left" ? "right" : "left";
     return crossed(other) < crossed(usual) ? other : usual;
   }
-  /** Each zone's number and name over its lower edge, the lower zone's first where two don't fit. */
+  /** Each zone's number and name over its lower edge, the lower zone's first where two don't fit, with where they went. */
   zonePlates(inView, y3, height, roof, drawn) {
     let last = Infinity;
-    const plates = inView.flatMap(({ value, name, level }) => {
+    const placed = inView.flatMap(({ value, name, level }) => {
       const top = Math.max(roof, y3(value) - PLATE_PX);
       if (last - top < PLATE_PX || top + PLATE_PX > height) return [];
       last = top;
       return [{ level, top, text: `${this.limitNumber(value)} ${name || this.unit}` }];
     });
-    const side = this.freerSide("left", plates, drawn);
-    return plates.map(({ level, top, text }) => this.limitPlate(level, text, `${side}: 3px; top: ${top}px`));
+    const side = this.freerSide("left", placed, drawn);
+    return {
+      side,
+      tops: placed.map(({ top }) => top),
+      plates: placed.map(({ level, top, text }) => this.limitPlate(level, text, `${side}: 3px; top: ${top}px`))
+    };
   }
   limitPlate(level, text, style) {
     return b2`<span class="look-plate limit-plate" style=${style}
             ><i class="dot" style="background: ${this.limitColor(level)}"></i>${text}</span
         >`;
   }
-  /** The scale's numbers under their lines, the unit once at the top, and with the values layout the limits' numbers. */
-  scalePlates(scale, inView, y3, height, roof) {
+  /**
+   * The scale's numbers under the grid's lines, the unit once at the top, and with the values layout the limits' numbers.
+   * A number gives way to a plate already at the left, whose top is in `taken`.
+   */
+  scalePlates(scale, grid, inView, y3, height, roof, taken) {
     const marked = this.layoutName === "values" ? inView : [];
     const placed = [];
-    for (const tick of scale.ticks) {
+    for (const tick of grid) {
       const under = y3(tick) + 2;
       const top = this.low && under - (height - PLATE_PX) <= PLATE_PX / 2 ? Math.min(under, height - PLATE_PX) : under;
       const last2 = placed.at(-1);
       if (top < roof - 2 || top + PLATE_PX > height || last2 && last2.top - top < PLATE_PX) continue;
       if (marked.some(({ value }) => Math.abs(y3(value) - y3(tick)) < PLATE_PX)) continue;
+      if (taken.some((other) => Math.abs(other - top) < PLATE_PX)) continue;
       placed.push({ tick, top });
     }
     let last = Infinity;

@@ -397,3 +397,33 @@ describe("a line from an attribute", () => {
         expect(values!.map((value) => Math.round(value!))).toEqual([-1010, -1000]);
     });
 });
+
+describe("the zones", () => {
+    const plates = async (limit: number) => {
+        const now = Date.now();
+        const callWS = async () => ({ "sensor.dust": [8, 2, 2].map((mean, i) => ({ start: now - (3 - i) * 300_000, mean })) });
+        const element = card({
+            type,
+            entities,
+            unit: "µg",
+            decimals: 0,
+            soft_min: 0,
+            soft_max: 30,
+            limits: [{ value: limit, name: "High" }],
+        });
+        element.hass = { states: {}, language: "en", callWS } as unknown as HomeAssistant;
+        document.body.append(element);
+        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        Object.assign(element, { plotWidth: 400, plotHeight: 100 });
+        await element.updateComplete;
+        return [...element.shadowRoot!.querySelectorAll(".look-plate")].map((plate) => plate.textContent!.trim());
+    };
+
+    it("keep the scale's numbers, except one their own plate would cover", async () => {
+        expect(await plates(25)).toEqual(["10", "20 µg", "25 High"]);
+    });
+
+    it("leave out the number of a grid line that gives way to their edge", async () => {
+        expect(await plates(20)).toEqual(["10 µg", "20 High"]);
+    });
+});

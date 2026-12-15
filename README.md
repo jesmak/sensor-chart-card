@@ -142,7 +142,7 @@ hard minimum or maximum is shown as it was, although the line is cut.
 ### Layouts
 
 - **`zones`** draws the limits as bands of colour behind the lines, each with a thin line, its number and its name at its lower edge. The
-  lines' names and values are inside the chart.
+  scale's numbers show too, where a limit isn't in the way. The lines' names and values are inside the chart.
 - **`values`** has each sensor's name and value in a row over the chart, and the limits as dashed lines.
 - **`names`** has a column at the chart's right with the name and value of every line and limit, level with it where
   there is room.
