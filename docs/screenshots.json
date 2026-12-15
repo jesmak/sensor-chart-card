@@ -4572,12 +4572,16 @@
                         "entity": "sensor.harbour_sea_level",
                         "name": "Measured",
                         "factor": 0.1,
-                        "forecast": {
-                            "entity": "sensor.harbour_sea_level_forecast",
-                            "attribute": "forecast",
-                            "hours_ahead": 48,
-                            "hours_back": 3
-                        }
+                        "color": "blue"
+                    },
+                    {
+                        "entity": "sensor.harbour_sea_level_forecast",
+                        "name": "Forecast",
+                        "attribute": "forecast",
+                        "hours_back": 3,
+                        "hours_ahead": 48,
+                        "color": "blue",
+                        "dashed": true
                     }
                 ]
             }

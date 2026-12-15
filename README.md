@@ -1,7 +1,7 @@
 # Sensor chart card
 
-Home Assistant dashboard card that draws any sensors as lines over time, with limits that can colour the line and a
-forecast after now.
+Home Assistant dashboard card that draws any sensors as lines over time, with limits that can colour the line, and lists
+of values from attributes, past now as well.
 
 [![GitHub Release][releases-shield]][releases] [![GitHub Release Date][release-date-shield]][releases] [![Downloads][downloads-shield]][releases] [![Marketplace][marketplace-shield]][marketplace] [![License][license-shield]](LICENSE)
 
@@ -31,8 +31,8 @@ forecast after now.
 ## What is it?
 
 A chart card for anything Home Assistant records as a number, such as a temperature, air quality, a water level or
-network traffic. It draws one sensor or several in the same plot, names the limits that matter for them, and can carry
-the line on into the future when an integration offers a forecast.
+network traffic. It draws one sensor or several in the same plot, names the limits that matter for them, and can also
+draw a list of values from an attribute, such as a forecast that goes on past now.
 
 The scale follows the values, so a small change is as easy to see as a large one. The card picks how precise its data
 is by the time it shows, and a chart of three months stays as light to draw as one of three hours.
@@ -79,6 +79,8 @@ Every option can be set in the card's visual editor, except `chart_height`, whic
 | `soft_max`          | number  | The scale reaches at least this, and higher when the values need it                   |                       |
 | `hard_min`          | number  | The scale never goes below this, and the line is cut there                            |                       |
 | `hard_max`          | number  | The scale never goes above this, and the line is cut there                            |                       |
+| `now_line`          | boolean | Draws a line at now, when a line goes on past it                                      | `true`                |
+| `future_background` | boolean | Gives the time after now a background of its own, when a line goes on past now        | `true`                |
 | `chart_rows`        | number  | The chart's height in a sections view's rows, `0.5`, `1`, `2` or `3`                  | `2`                   |
 | `chart_height`      | number  | The chart's height in pixels instead, see [Sizes](#sizes)                             |                       |
 | `tap_action`        | action  | What a tap on a sensor's value or name does                                           | `more-info`           |
@@ -87,34 +89,33 @@ Every option can be set in the card's visual editor, except `chart_height`, whic
 
 ### Lines
 
-| Name        | Type    | Description                                                                                         | Default                    |
-| ----------- | ------- | --------------------------------------------------------------------------------------------------- | -------------------------- |
-| `entity`    | string  | The sensor                                                                                          | required                   |
-| `name`      | string  | The line's name                                                                                     | The entity's name          |
-| `color`     | string  | The line's colour, one of Home Assistant's colour names or any CSS colour                           | The next of the card's own |
-| `factor`    | number  | What the values are multiplied by, such as `0.1` for millimetres shown as centimetres               | `1`                        |
-| `statistic` | string  | Which of a period's values is drawn when the data comes from the statistics, `mean`, `min` or `max` | `mean`                     |
-| `faint`     | boolean | Draws the line thinner and paler, as a background to the others                                     | `false`                    |
-| `forecast`  | object  | What the sensor is expected to be, see [below](#forecasts)                                          |                            |
+| Name        | Type    | Description                                                                                                                 | Default                    |
+| ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `entity`    | string  | The sensor                                                                                                                  | required                   |
+| `name`      | string  | The line's name                                                                                                             | The entity's name          |
+| `color`     | string  | The line's colour, one of Home Assistant's colour names or any CSS colour                                                   | The next of the card's own |
+| `factor`    | number  | What the values are multiplied by, such as `0.1` for millimetres shown as centimetres                                       | `1`                        |
+| `statistic` | string  | Which of a period's values is drawn when the data comes from the statistics, `mean`, `min` or `max`                         | `mean`                     |
+| `faint`     | boolean | Draws the line thinner and paler, as a background to the others                                                             | `false`                    |
+| `dashed`    | boolean | Draws the line dashed                                                                                                       | `false`                    |
+| `attribute` | string  | An attribute with a list of times and values, drawn instead of the sensor's history, see [below](#a-line-from-an-attribute) |                            |
 
 The same sensor can be on several lines, such as its daily highest values and a fainter line of the means.
 
-### Forecasts
+### A line from an attribute
 
-A line's `forecast` is drawn dashed, in the line's colour. It comes from an attribute that holds a list of times and
-values, which many integrations have for what is still to come. The attribute can be the line's own sensor's, or another
-entity's. The list's form is under [Data](#data).
+With `attribute` the line is drawn from a list of times and values in an attribute of its entity, which many
+integrations have for a forecast. The list's form is under [Data](#data). Such a line also has the options below.
 
-| Name          | Type   | Description                                                        | Default                                                 |
-| ------------- | ------ | ------------------------------------------------------------------ | ------------------------------------------------------- |
-| `attribute`   | string | The attribute with the list. No forecast is drawn without it       |                                                         |
-| `entity`      | string | The entity that has the attribute                                  | The line's entity                                       |
-| `value`       | string | Which number is drawn when the list's items have several           | `value`, or the first number there is                   |
-| `hours_ahead` | number | How many hours ahead it is shown, which the chart then reaches too | `24`                                                    |
-| `hours_back`  | number | How many hours already past it is shown over the measured line     | `0`                                                     |
-| `factor`      | number | What the forecast's values are multiplied by                       | The line's `factor`, or `1` with an `entity` of its own |
+| Name          | Type   | Description                                                                 | Default                               |
+| ------------- | ------ | --------------------------------------------------------------------------- | ------------------------------------- |
+| `value`       | string | Which number is drawn when the list's items have several                    | `value`, or the first number there is |
+| `hours_back`  | number | How many hours back from now the list is drawn                              | As far as the chart goes              |
+| `hours_ahead` | number | How many hours past now the list is drawn, which the chart then reaches too | As far as the chart goes              |
 
-With `hours_back` you see how well the forecast held, as far back as the list still has values.
+The chart goes past now only when a line has `hours_ahead`. When the chart also has a line of a sensor's history, the
+card's title and legend keep to the values of those sensors. Without one they show the list's value now, or the entity's
+state when the list has nothing for now, such as a forecast that starts from the next hour.
 
 ### Limits
 
@@ -131,7 +132,9 @@ A limit starts at its value and goes on to the next one.
 - **The title**, with the sensor's value now beside it when the card shows only one sensor
 - **The lines**, broken where the sensor had no value
 - **The limits** that are within the scale. When none is, the nearest one is named at the top of the chart
-- **The forecast** as a dashed line after now, with its highest value and the time of it under the title
+- **The time after now**, when a line goes on past it. In a chart of one measured sensor, the highest value still ahead is
+  then under the title, with its time and the name of its line. The `values` layout and a chart of half a row leave it
+  out
 
 Pointing at the chart, or tapping it on a touch screen, shows the time and every line's value there. A value beyond a
 hard minimum or maximum is shown as it was, although the line is cut.
@@ -207,11 +210,31 @@ entities:
   - entity: sensor.harbour_sea_level
     name: Measured
     factor: 0.1
-    forecast:
-      entity: sensor.harbour_sea_level_forecast
-      attribute: forecast
-      hours_ahead: 48
-      hours_back: 3
+    color: blue
+  - entity: sensor.harbour_sea_level_forecast
+    name: Forecast
+    attribute: forecast
+    hours_back: 3
+    hours_ahead: 48
+    color: blue
+    dashed: true
+```
+
+### The snow depth and its normal
+
+With [FMI Open Data](https://github.com/jesmak/fmi), whose sensors of normals have the list in the attribute `normal`.
+
+```yaml
+type: custom:sensor-chart-card
+title: Snow depth
+hours_to_show: 720
+entities:
+  - entity: sensor.market_square_snow_depth
+    name: Measured
+  - entity: sensor.market_square_snow_depth_normal
+    name: Normal
+    attribute: normal
+    dashed: true
 ```
 
 ### Network traffic
@@ -246,9 +269,9 @@ which reaches only as far back as the recorder keeps it, 10 days by default.
 
 The data is fetched again every 5 minutes, and daily statistics every 30 minutes.
 
-**A forecast's** attribute holds a list. Each item is either an object with a time in `time`, `datetime`, `start` or
+**An attribute** that is drawn holds a list. Each item is either an object with a time in `time`, `datetime`, `start` or
 `timestamp` and a number under any name, or a pair of a time and a number. A time is a date and time as text, or a Unix
-timestamp. Weather entities have no such attribute, so their forecasts can't be drawn.
+timestamp. The points can be days apart. Weather entities have no such attribute, so their forecasts can't be drawn.
 
 ```yaml
 forecast:
@@ -285,7 +308,7 @@ the file the Marketplace installs and is committed to the repository.
 | -------------------------- | ------------------------------------------------------------------------- |
 | `src/sensor-chart-card.ts` | The card itself                                                           |
 | `src/editor.ts`            | The visual editor                                                         |
-| `src/data.ts`              | History, statistics and forecasts as points                               |
+| `src/data.ts`              | History, statistics and attributes' lists as points                       |
 | `src/scale.ts`             | The scale, the limits, the times under the chart and the widths of values |
 | `src/actions.ts`           | Tap, hold and double tap                                                  |
 | `src/look.ts`              | Parts of the look shared with the author's other cards                    |

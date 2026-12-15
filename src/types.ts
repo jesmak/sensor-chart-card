@@ -29,23 +29,15 @@ export interface EntityConfig {
     statistic?: Statistic;
     /** Drawn thinner and paler, as a background to the others. */
     faint?: boolean;
-    forecast?: ForecastConfig;
-}
-
-/** What a line's sensor is expected to be, drawn dashed in the line's colour. Nothing is drawn before an attribute is set. */
-export interface ForecastConfig {
-    /** The entity with the attribute, when it isn't the line's own. */
-    entity?: string;
-    /** An attribute that holds a list of times and values. */
+    dashed?: boolean;
+    /** An attribute with a list of times and values, drawn instead of the sensor's history. */
     attribute?: string;
     /** Which of the numbers in the list's items is drawn, when they have several. */
     value?: string;
-    /** The line's own factor by default, or 1 with an entity of its own. */
-    factor?: number;
-    /** How far past now the forecast is drawn, which the chart then reaches too. */
-    hours_ahead?: number;
-    /** How far back from now it is drawn over the measured line. */
+    /** How far back from now the list is drawn, or as far as the chart goes. */
     hours_back?: number;
+    /** How far past now the list is drawn, which the chart then reaches too. Not set, it is drawn as far as the chart reaches without it. */
+    hours_ahead?: number;
 }
 
 export interface LimitConfig {
@@ -73,6 +65,9 @@ export interface SensorChartCardConfig extends ActionsConfig {
     soft_max?: number;
     hard_min?: number;
     hard_max?: number;
+    /** A line at now, and a ground of its own for what is after it. Both are on by default, and drawn only when a line goes past now. */
+    now_line?: boolean;
+    future_background?: boolean;
     chart_rows?: number;
     /** The chart's height in pixels, in YAML only. */
     chart_height?: number;

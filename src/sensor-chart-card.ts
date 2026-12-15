@@ -1,5 +1,5 @@
 /**
- * A dashboard card that draws sensors as lines over time: their history or statistics, a forecast from an attribute, and
+ * A dashboard card that draws sensors as lines over time: their history or statistics or a list in an attribute, and
  * limits that can colour the line. How the values and the limits are shown is the layout: zones, values or names.
  */
 import { LitElement, css, html, nothing, svg } from "lit";
@@ -9,7 +9,20 @@ import { customElement, property, state } from "lit/decorators.js";
 import "./editor";
 import { GestureDetector, isTappable } from "./actions";
 import type { Gesture } from "./actions";
-import { heldAt, historyPoints, lastOf, lengthOf, listPoints, nearest, numberOf, peakOf, periodFor, statisticPoints } from "./data";
+import {
+    heldAt,
+    historyPoints,
+    lastOf,
+    lengthOf,
+    listPoints,
+    nearest,
+    numberOf,
+    peakOf,
+    periodFor,
+    statisticPoints,
+    valueAt,
+    within,
+} from "./data";
 import type { Point } from "./data";
 import type { HistoryRow, HomeAssistant, StatisticRow } from "./hass";
 import { lookHeader, lookPlot, lookTip } from "./look";
@@ -17,7 +30,7 @@ import { browserLanguage, translate } from "./localize/localize";
 import { columnsOf, crosses, inScale, levelOf, limitBeyond, scaleOf, sortedLimits, spread, timeTicks, wrappedWidth } from "./scale";
 import type { Scale } from "./scale";
 import { LAYOUTS, PERIODS, STATISTICS } from "./types";
-import type { EntityConfig, ForecastConfig, Layout, LimitConfig, Period, SensorChartCardConfig } from "./types";
+import type { EntityConfig, Layout, LimitConfig, Period, SensorChartCardConfig } from "./types";
 
 /** Replaced at build time with the version in package.json. */
 declare const __CARD_VERSION__: string;
@@ -57,7 +70,6 @@ const REFETCH_DAY_MS = 30 * MINUTE;
 const RETRY_MS = MINUTE;
 
 const DEFAULT_HOURS = 24;
-const DEFAULT_HOURS_AHEAD = 24;
 const DEFAULT_ROWS = 2;
 /** The lowest chart's rows. Its times are inside the plot, and the line under the title is left out. */
 const HALF_ROW = 0.5;
@@ -104,16 +116,11 @@ const BASE_COLOR = "var(--success-color, #43a047)";
 /** A line with all that drawing it takes. */
 interface Line {
     config: EntityConfig;
-    /** What a tap on it opens: the line's sensor, or the entity its forecast comes from. */
-    entity: string;
     name: string;
     color: string;
     points: Point[];
-    /** The sensor's reading now, or a forecast's last value. */
+    /** The sensor's reading now, or what a list has for now. A list with nothing for now leaves it to the entity's state. */
     value: number | null;
-    dashed: boolean;
-    /** A forecast that starts from the measured line's last point, which is not its own. */
-    joined: boolean;
     /** Raw readings, each of which holds until the next one. */
     held: boolean;
 }
@@ -192,15 +199,8 @@ export class SensorChartCard extends LitElement {
             // A line whose sensor is still to be picked, as in the editor, is left out rather than refused.
             if (!entity || typeof entity.entity !== "string") refuse("invalid_entities");
             if (!optional(entity.factor, (factor) => factor !== 0) || !oneOf(entity.statistic, STATISTICS)) refuse("invalid_entities");
-            const forecast = entity.forecast ?? {};
-            if (
-                typeof forecast !== "object" ||
-                !optional(forecast.factor, (factor) => factor !== 0) ||
-                !optional(forecast.hours_ahead, (hours) => hours >= 0) ||
-                !optional(forecast.hours_back, (hours) => hours >= 0)
-            ) {
-                refuse("invalid_configuration");
-            }
+            const hours = (value: unknown) => optional(value, (hours) => hours >= 0);
+            if (!hours(entity.hours_ahead) || !hours(entity.hours_back)) refuse("invalid_entities");
         }
         const limits = config.limits ?? [];
         if (!Array.isArray(limits) || limits.some((limit) => !isNumber(limit?.value))) refuse("invalid_limits");
@@ -238,24 +238,36 @@ export class SensorChartCard extends LitElement {
         return (this.config?.entities ?? []).filter((entity) => entity.entity);
     }
 
+    /** The sensors whose history or statistics are fetched. A line drawn from an attribute needs neither. */
     private get measured(): string[] {
-        return [...new Set(this.entities.map((entity) => entity.entity))];
+        return [...new Set(this.entities.filter((entity) => !entity.attribute).map((entity) => entity.entity))];
     }
 
-    /** The one sensor whose reading stands at the title's right, when every measured line is of the same one. */
+    /**
+     * The one sensor whose reading stands at the title's right, when every measured line is of the same one. A line from an
+     * attribute only goes with the others.
+     */
     private get mainEntity(): EntityConfig | undefined {
-        if (this.measured.length > 1) return undefined;
-        return this.entities.find((entity) => !entity.faint) ?? this.entities[0];
+        const measured = this.entities.filter((entity) => !entity.attribute);
+        const main = measured.length ? measured : this.entities;
+        if (main.some((entity) => entity.entity !== main[0]!.entity)) return undefined;
+        return main.find((entity) => !entity.faint) ?? main[0];
     }
 
-    /** The forecasts that can be drawn. One without an attribute is still being set up in the editor. */
-    private get forecasts(): ForecastConfig[] {
-        return this.entities.flatMap(({ forecast }) => (forecast?.attribute ? [forecast] : []));
+    /** The lines that go on past now. */
+    private get aheadLines(): EntityConfig[] {
+        return this.entities.filter((entity) => entity.attribute && entity.hours_ahead);
     }
 
-    /** How far past now the chart reaches, for the forecast that goes the furthest. */
+    /** How far past now the chart reaches, for the line that goes the furthest. */
     private get hoursAhead(): number {
-        return Math.max(0, ...this.forecasts.map((forecast) => forecast.hours_ahead ?? DEFAULT_HOURS_AHEAD));
+        return Math.max(0, ...this.aheadLines.map((entity) => entity.hours_ahead!));
+    }
+
+    /** The lines whose values the legend and the row over the chart show: the measured ones, or with none the others. */
+    private valued(lines: Line[]): Line[] {
+        const measured = lines.filter((line) => !line.config.attribute);
+        return measured.length ? measured : lines;
     }
 
     private get hasValues(): boolean {
@@ -266,15 +278,12 @@ export class SensorChartCard extends LitElement {
     private get hasSub(): boolean {
         if (this.layoutName === "values" || !this.mainEntity || this.low) return false;
         const named = !!this.config?.base_name || !!this.config?.limits?.some((limit) => limit.name);
-        return (!!this.config?.color_by_limits && named) || this.forecasts.length > 0;
+        return (!!this.config?.color_by_limits && named) || this.aheadLines.length > 0;
     }
 
     /** Whether the names layout has anything to name. One plain line has its name in the title. */
     private get hasNames(): boolean {
-        return (
-            this.layoutName === "names" &&
-            (this.entities.length > 1 || this.forecasts.length > 0 || !this.mainEntity || this.limits.length > 0)
-        );
+        return this.layoutName === "names" && (this.entities.length > 1 || !this.mainEntity || this.limits.length > 0);
     }
 
     /** The chart's height in rows. The values over the chart leave no room for half a row. */
@@ -331,8 +340,7 @@ export class SensorChartCard extends LitElement {
         if (changed.size > 1 || !changed.has("hass")) return true;
         const old = changed.get("hass") as HomeAssistant | undefined;
         if (!old || !this.hass || old.language !== this.hass.language || old.themes !== this.hass.themes) return true;
-        const shown = [...this.measured, ...this.forecasts.flatMap(({ entity }) => entity || [])];
-        return shown.some((entity) => old.states[entity] !== this.hass!.states[entity]);
+        return this.entities.some(({ entity }) => old.states[entity] !== this.hass!.states[entity]);
     }
 
     /** Fetches the points again once they are old enough. The first fetch is the first update's. */
@@ -469,39 +477,26 @@ export class SensorChartCard extends LitElement {
                   : shares
                     ? before.color
                     : (colors[next++] ?? "var(--secondary-text-color)");
-            const line: Line = {
+            const points = config.attribute ? this.listedPoints(config) : this.fetchedPoints(config, start);
+            lines.push({
                 config,
-                entity: config.entity,
                 name: config.name || this.entityName(config.entity),
                 color,
-                points: this.fetchedPoints(config, start),
-                value: numberOf(entity?.state, factor),
-                dashed: false,
-                joined: false,
-                held: !!this.rows.get(config.entity)?.history,
-            };
-            lines.push(line);
-            if (config.forecast?.attribute) lines.push(this.forecastOf(line, config.forecast, start));
+                points,
+                value: (config.attribute ? valueAt(points, this.now)?.[1] : undefined) ?? numberOf(entity?.state, factor),
+                held: !config.attribute && !!this.rows.get(config.entity)?.history,
+            });
         }
         return lines;
     }
 
-    /** A line's forecast, in the line's colour. */
-    private forecastOf(line: Line, forecast: ForecastConfig, start: number): Line {
-        const own = line.config.entity;
-        const entity = forecast.entity || own;
-        const factor = forecast.factor ?? (entity === own ? (line.config.factor ?? 1) : 1);
-        const from = Math.max(start, this.now - (forecast.hours_back ?? 0) * HOUR);
-        const to = this.now + (forecast.hours_ahead ?? DEFAULT_HOURS_AHEAD) * HOUR;
-        const points = listPoints(this.hass!.states[entity]?.attributes[forecast.attribute!], factor, forecast.value || undefined).filter(
-            ([time]) => time > from && time <= to,
-        );
-        // With nothing of its own before now, it starts where the measured line ends, so the two meet.
-        const last = lastOf(line.points);
-        const joined = !!last && !!points.length && points[0]![0] > this.now && this.now - last[0] < 3 * HOUR;
-        if (joined) points.unshift(last);
-        const name = this.forecasts.length > 1 ? this.format("common.forecast_of", { name: line.name }) : this.text("common.forecast");
-        return { ...line, entity, name, points, value: lastOf(points)?.[1] ?? null, dashed: true, joined, held: false };
+    /** An attribute's list as points, cut to the hours the line is drawn for. */
+    private listedPoints(config: EntityConfig): Point[] {
+        const [start, end] = this.span;
+        const from = config.hours_back === undefined ? start : Math.max(start, this.now - config.hours_back * HOUR);
+        const to = config.hours_ahead === undefined ? end : this.now + config.hours_ahead * HOUR;
+        const list = this.hass!.states[config.entity]?.attributes[config.attribute!];
+        return within(listPoints(list, config.factor ?? 1, config.value || undefined), from, to);
     }
 
     /** A sensor's fetched rows as points, in the line's own units. */
@@ -561,7 +556,7 @@ export class SensorChartCard extends LitElement {
         const chart = this.config.chart_height;
         return html`<ha-card class="${this.narrow ? "narrow" : ""}" style="height: ${this.heightPx}px">
             ${this.header(lines)} ${this.hasSub ? html`<div class="look-sub sub">${this.sub(lines, scale)}</div>` : nothing}
-            ${this.hasValues ? html`<div class="readings" style="grid-template-columns: ${this.columns || "none"}">${lines.filter((line) => !line.dashed).map((line) => this.readingOf(line, scale))}</div>` : nothing}
+            ${this.hasValues ? html`<div class="readings" style="grid-template-columns: ${this.columns || "none"}">${this.valued(lines).map((line) => this.readingOf(line, scale))}</div>` : nothing}
             <div class="frame" style=${chart === undefined ? nothing : `flex: 0 0 ${chart}px`}>
                 <div
                     class="look-plot"
@@ -604,7 +599,7 @@ export class SensorChartCard extends LitElement {
         </div>`;
     }
 
-    /** The line under the title: what the limits call the reading now, the day's highest so far, and the forecast's peak. */
+    /** The line under the title: what the limits call the reading now, the day's highest so far, and the peak still ahead. */
     private sub(lines: Line[], scale: Scale): TemplateResult {
         const unit = this.unit ? ` ${this.unit}` : "";
         const parts: string[] = [];
@@ -625,11 +620,18 @@ export class SensorChartCard extends LitElement {
                 parts.push(this.format("common.today_highest", { value: this.number(Math.max(today[1], main.value), scale) + unit }));
             }
         }
-        const peak = peakOf(lines.filter((line) => line.dashed).flatMap((line) => line.points.filter(([time]) => time > this.now)));
-        if (peak)
+        const peaks = lines
+            .filter(({ config }) => this.aheadLines.includes(config))
+            .flatMap(({ name, points }) => {
+                const peak = peakOf(points.filter(([time]) => time > this.now));
+                return peak ? [{ name, time: peak[0], value: peak[1]! }] : [];
+            });
+        if (peaks.length) {
+            const { name, time, value } = peaks.reduce((best, peak) => (peak.value > best.value ? peak : best));
             parts.push(
-                this.format("common.forecast_peak", { value: this.number(peak[1], scale) + unit, time: this.time(peak[0], "short") }),
+                this.format("common.ahead_highest", { name, value: this.number(value, scale) + unit, time: this.time(time, "short") }),
             );
+        }
         const said = parts.join(" · ");
         return html`${dot}<span title=${said}>${said}</span>`;
     }
@@ -647,9 +649,14 @@ export class SensorChartCard extends LitElement {
         );
     }
 
+    /** Whether the limits colour the line. A fainter one, which goes with another, keeps its own colour. */
+    private colored({ config }: Line): boolean {
+        return !!this.config!.color_by_limits && !config.faint;
+    }
+
     private swatch(line: Line): TemplateResult {
         return html`<i
-            class="swatch ${line.dashed ? "dashed" : ""} ${line.config.faint ? "faint" : ""}"
+            class="swatch ${line.config.dashed ? "dashed" : ""} ${line.config.faint ? "faint" : ""}"
             style="--line: ${line.color}"
         ></i>`;
     }
@@ -679,8 +686,10 @@ export class SensorChartCard extends LitElement {
         const grid = scale.ticks.filter((tick) => !zones || inView.every(({ value }) => Math.abs(y(value) - y(tick)) >= EDGE_CLEAR_PX));
         const byLimits = this.config!.color_by_limits && limits.length > 0;
         const drawn = lines.map((line) => pixels(line.points, x, y, line.held));
-        // Right before now, so a forecast's ground starts where the measured line ends.
+        // Right before now, so the ground of what is ahead starts where the measured line ends.
         const ahead = end > this.now && this.hoursAhead > 0 ? x(this.now) : undefined;
+        const nowLine = this.config!.now_line !== false;
+        const ground = this.config!.future_background !== false;
         return html`<svg width=${width} height=${height} aria-hidden="true">
                 <defs>
                     <clipPath id="within"><rect x="0" y=${top - 1} width=${width} height=${height - top + 1} /></clipPath>
@@ -692,8 +701,8 @@ export class SensorChartCard extends LitElement {
                 ${
                     ahead === undefined
                         ? nothing
-                        : svg`<rect class="ahead" x=${ahead} y="0" width=${width - ahead} height=${height} />
-                              <line class="now" x1=${ahead} x2=${ahead} y1="0" y2=${height} />`
+                        : svg`${ground ? svg`<rect class="ahead" x=${ahead} y="0" width=${width - ahead} height=${height} />` : nothing}
+                              ${nowLine ? svg`<line class="now" x1=${ahead} x2=${ahead} y1="0" y2=${height} />` : nothing}`
                 }
                 <g clip-path="url(#within)">
                     ${[...lines]
@@ -703,8 +712,8 @@ export class SensorChartCard extends LitElement {
                         .map(
                             (line) =>
                                 svg`<path
-                                class="line ${line.dashed ? "dashed" : ""} ${line.config.faint ? "faint" : ""}"
-                                stroke=${byLimits && !line.config.faint ? "url(#by-limits)" : line.color}
+                                class="line ${line.config.dashed ? "dashed" : ""} ${line.config.faint ? "faint" : ""}"
+                                stroke=${byLimits && this.colored(line) ? "url(#by-limits)" : line.color}
                                 d=${path(line.points, x, y, line.held)}
                             />`,
                         )}
@@ -713,8 +722,7 @@ export class SensorChartCard extends LitElement {
             </svg>
             ${zones ? this.zonePlates(inView, y, floor, legend ? this.legendHeight + 5 : 1, drawn) : this.scalePlates(scale, inView, y, floor, top)}
             ${this.layoutName === "names" ? nothing : this.beyond(scale, limits, legend, floor, y, drawn)}
-            ${ahead === undefined || this.low ? nothing : html`<span class="look-plate forecast" style="left: ${ahead + 3}px">${this.text("common.forecast")}</span>`}
-            ${legend ? html`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : nothing}>${lines.filter((line) => !line.dashed).map((line) => this.legendItem(line, scale))}</div>` : nothing}`;
+            ${legend ? html`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : nothing}>${this.valued(lines).map((line) => this.legendItem(line, scale))}</div>` : nothing}`;
     }
 
     private legendItem(line: Line, scale: Scale): TemplateResult {
@@ -877,10 +885,10 @@ export class SensorChartCard extends LitElement {
             const last = lastOf(line.points)?.[1];
             if (last != null && (lines.length > 1 || !this.mainEntity)) {
                 // Lines of one sensor, such as a day's highest and its mean, have their own last values, not the reading now.
-                const value = this.mainEntity ? last : line.value;
-                const byLimits = this.config!.color_by_limits && !line.config.faint;
+                const value = this.mainEntity || line.config.attribute ? last : line.value;
+                const byLimits = this.colored(line);
                 const color = byLimits ? this.limitColor(levelOf(last, this.limits)) : line.color;
-                add(last, line.name, this.number(value, scale), this.swatch({ ...line, color }), line.entity);
+                add(last, line.name, this.number(value, scale), this.swatch({ ...line, color }), line.config.entity);
             }
         }
         const beyond = limitBeyond(scale, this.limits)?.limit;
@@ -929,8 +937,9 @@ export class SensorChartCard extends LitElement {
         const [start, end] = this.span;
         const reach = Math.max(lengthOf(this.period), (end - start) / 60);
         return lines.flatMap((line) => {
-            const points = line.joined ? line.points.slice(1) : line.points;
-            const point = line.held ? heldAt(points, time) : nearest(points, time, reach);
+            const { points } = line;
+            const at = line.held ? heldAt : line.config.attribute ? valueAt : undefined;
+            const point = at ? at(points, time) : nearest(points, time, reach);
             return point ? [{ line, point }] : [];
         });
     }
@@ -941,7 +950,10 @@ export class SensorChartCard extends LitElement {
         const [start, end] = this.span;
         // The share of the drawn width, as a dialog's opening scale shrinks what is drawn.
         const time = start + ((event.clientX - box.left) / box.width) * (end - start);
-        const found = this.at(time, lines).map(({ point }) => point[0]);
+        // A line from an attribute has a value at any time, so the pointer's line goes to the others' points.
+        const all = this.at(time, lines);
+        const measured = all.filter(({ line }) => !line.config.attribute);
+        const found = (measured.length ? measured : all).map(({ point }) => point[0]);
         this.hover = found.length ? found.reduce((best, at) => (Math.abs(at - time) < Math.abs(best - time) ? at : best)) : undefined;
     }
 
@@ -958,7 +970,7 @@ export class SensorChartCard extends LitElement {
             <b>${this.time(this.hover, this.period === "day" ? "day" : "full")}</b>
             ${found.map(({ line, point }) => {
                 const level = levelOf(point[1]!, this.limits);
-                const colored = this.config!.color_by_limits && !line.config.faint;
+                const colored = this.colored(line);
                 const name = colored ? this.limitName(level) : "";
                 return html`<div>
                     <span>${this.swatch(colored ? { ...line, color: this.limitColor(level) } : line)}${line.name}</span>
@@ -980,7 +992,7 @@ export class SensorChartCard extends LitElement {
      */
     private widest(line: Line, scale: Scale): string[] {
         const limits = this.limits;
-        const colored = this.config!.color_by_limits && !line.config.faint;
+        const colored = this.colored(line);
         const found = new Map<string, string>();
         for (const [, value] of line.points) {
             if (value === null) continue;
@@ -1341,10 +1353,6 @@ export class SensorChartCard extends LitElement {
                     align-items: center;
                     gap: 4px;
                     color: var(--primary-text-color);
-                }
-
-                .forecast {
-                    bottom: 3px;
                 }
 
                 .beyond {

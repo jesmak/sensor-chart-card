@@ -1,4 +1,4 @@
-/** The chart's points: where they are fetched from, and how the recorder's rows and a forecast's list become them. */
+/** The chart's points: where they are fetched from, and how the recorder's rows and an attribute's list become them. */
 import type { HistoryRow, StatisticRow } from "./hass";
 import type { Period, PeriodOption, Statistic } from "./types";
 
@@ -133,6 +133,22 @@ export function heldAt(points: Point[], time: number): Point | undefined {
     const next = points.findIndex(([at]) => at > time);
     const value = points[next < 0 ? points.length - 1 : next - 1]?.[1];
     return value == null || (next < 0 && points.at(-1)![0] < time) ? undefined : [time, value];
+}
+
+/** The value at a time on the straight line between the points around it, or nothing outside them and in a break. */
+export function valueAt(points: Point[], time: number): Point | undefined {
+    const next = points.findIndex(([at]) => at >= time);
+    if (next < 0) return undefined;
+    const [end, high] = points[next]!;
+    if (end === time) return high === null ? undefined : [time, high];
+    const [start, low] = points[next - 1] ?? [0, null];
+    return low === null || high === null ? undefined : [time, low + ((high - low) * (time - start)) / (end - start)];
+}
+
+/** The points within a span, cut on the lines that cross its ends. A list's points may be days apart. */
+export function within(points: Point[], start: number, end: number): Point[] {
+    const inside = points.filter(([time]) => time > start && time < end);
+    return [valueAt(points, start), ...inside, valueAt(points, end)].filter((point) => point !== undefined);
 }
 
 /** The highest point with a value. */

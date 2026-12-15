@@ -39,32 +39,25 @@ function topSchema(text: Text): unknown[] {
     return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
 }
 
-/** A line's settings, and its forecast's once that is on. The value to draw is asked only when the list has several. */
-function entitySchema({ forecast }: EntityConfig, values: string[], text: Text): unknown[] {
+/** A line's settings. How far a list is drawn is asked only with an attribute, and the value to draw only when the list has several. */
+function entitySchema({ attribute }: EntityConfig, values: string[], text: Text): unknown[] {
     return [
         { name: "entity", required: true, selector: { entity: { filter: { domain: DOMAINS } } } },
         { name: "name", selector: { text: {} } },
         { name: "color", selector: { ui_color: {} } },
         { name: "factor", selector: number() },
-        dropdown("statistic", STATISTICS, text),
-        { name: "faint", selector: { boolean: {} } },
-        { name: "forecast", selector: { boolean: {} } },
-        ...(forecast
+        { name: "attribute", selector: { attribute: {} }, context: { filter_entity: "entity" } },
+        ...(attribute
             ? [
-                  { name: "forecast_entity", selector: { entity: {} } },
-                  {
-                      name: "forecast_attribute",
-                      selector: { attribute: {} },
-                      context: { filter_entity: forecast.entity ? "forecast_entity" : "entity" },
-                  },
                   ...(values.length > 1
-                      ? [{ name: "forecast_value", required: true, selector: { select: { mode: "dropdown", options: values } } }]
+                      ? [{ name: "value", required: true, selector: { select: { mode: "dropdown", options: values } } }]
                       : []),
-                  { name: "forecast_hours_ahead", selector: number({ min: 0, unit_of_measurement: "h" }) },
-                  { name: "forecast_hours_back", selector: number({ min: 0, unit_of_measurement: "h" }) },
-                  { name: "forecast_factor", selector: number() },
+                  { name: "hours_back", selector: number({ min: 0, unit_of_measurement: "h" }) },
+                  { name: "hours_ahead", selector: number({ min: 0, unit_of_measurement: "h" }) },
               ]
-            : []),
+            : [dropdown("statistic", STATISTICS, text)]),
+        { name: "dashed", selector: { boolean: {} } },
+        { name: "faint", selector: { boolean: {} } },
     ];
 }
 
@@ -79,6 +72,10 @@ function chartSchema(config: SensorChartCardConfig, text: Text): unknown[] {
         { name: "chart_rows", required: true, selector: { select: { mode: "dropdown", options } } },
         { name: "unit", selector: { text: {} } },
         { name: "decimals", selector: number({ min: 0, max: 6, step: 1 }) },
+        // They mark where now is, which only a chart that goes past it needs.
+        ...(config.entities.some((entity) => entity.attribute && entity.hours_ahead)
+            ? ["now_line", "future_background"].map((name) => ({ name, selector: { boolean: {} } }))
+            : []),
         {
             type: "expandable",
             name: "scale",
@@ -122,12 +119,12 @@ const DEFAULTS: Record<string, unknown> = {
     hours_to_show: 24,
     period: "auto",
     chart_rows: "2",
+    now_line: true,
+    future_background: true,
     color_by_limits: false,
 };
 
-const ENTITY_DEFAULTS: Record<string, unknown> = { statistic: "mean", factor: 1, faint: false };
-const FORECAST_DEFAULTS: Record<string, unknown> = { hours_ahead: 24, hours_back: 0 };
-const FORECAST = "forecast_";
+const ENTITY_DEFAULTS: Record<string, unknown> = { statistic: "mean", factor: 1, faint: false, dashed: false };
 
 const empty = (value: unknown) => value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length);
 
@@ -157,31 +154,22 @@ export function configOf(data: Record<string, unknown>, entities: EntityConfig[]
     return { ...config, entities } as unknown as SensorChartCardConfig;
 }
 
-/** The numbers in the list a line's forecast is read from, the one drawn by default first. */
-function forecastValues({ entity, forecast }: EntityConfig, hass: HomeAssistant): string[] {
-    return numberKeys(hass.states[forecast?.entity || entity]?.attributes[forecast?.attribute ?? ""]);
+/** The numbers in the list a line is drawn from, the one drawn by default first. */
+function listValues({ entity, attribute }: EntityConfig, hass: HomeAssistant): string[] {
+    return attribute ? numberKeys(hass.states[entity]?.attributes[attribute]) : [];
 }
 
-/** A line as its form's data: whether it has a forecast, and the forecast's settings beside the line's own. */
+/** A line as its form's data, with the defaults in force shown. */
 export function lineData(line: EntityConfig, values: string[] = []): Record<string, unknown> {
-    const forecast = { ...line.forecast, ...FORECAST_DEFAULTS, value: values[0], ...line.forecast };
-    return {
-        ...line,
-        ...ENTITY_DEFAULTS,
-        ...line,
-        forecast: !!line.forecast,
-        ...(line.forecast ? Object.fromEntries(Object.entries(forecast).map(([key, value]) => [FORECAST + key, value])) : {}),
-    };
+    return { ...line, ...ENTITY_DEFAULTS, ...(line.attribute ? { value: values[0] } : {}), ...line };
 }
 
 /** The form's data as a line, its entity kept even while empty so a new line keeps its place. */
 export function lineOf(data: Record<string, unknown>, values: string[] = []): EntityConfig {
-    const isForecasts = ([key]: [string, unknown]) => key.startsWith(FORECAST);
-    const entries = Object.entries(data);
-    const forecast = Object.fromEntries(entries.filter(isForecasts).map(([key, value]) => [key.slice(FORECAST.length), value]));
-    const line = Object.fromEntries(entries.filter((entry) => !isForecasts(entry)));
-    line.forecast = data.forecast ? tidy(forecast, { ...FORECAST_DEFAULTS, value: values[0] }) : undefined;
-    return { entity: "", ...tidy(line, ENTITY_DEFAULTS) };
+    const line = { entity: "", ...tidy(data, { ...ENTITY_DEFAULTS, value: values[0] }) } as EntityConfig;
+    // These mean something only with a list.
+    if (!line.attribute) for (const key of ["value", "hours_back", "hours_ahead"] as const) delete line[key];
+    return line;
 }
 
 @customElement("sensor-chart-card-editor")
@@ -218,11 +206,11 @@ export class SensorChartCardEditor extends LitElement {
         const text = (key: string) => this.text(key);
         const row = (entity: EntityConfig, index: number): ItemRow => {
             const open = this.open === index;
-            const values = forecastValues(entity, this.hass!);
+            const values = listValues(entity, this.hass!);
             const state = this.hass!.states[entity.entity];
             const name = state && this.hass!.formatEntityName?.(state, [{ type: "device" }, { type: "entity" }]);
             return {
-                icon: entity.forecast ? "mdi:chart-timeline-variant-shimmer" : "mdi:chart-line",
+                icon: entity.attribute ? "mdi:chart-timeline-variant-shimmer" : "mdi:chart-line",
                 title: entity.name || name || entity.entity || this.text("editor.entity_missing"),
                 sub: entity.entity,
                 open,
@@ -261,12 +249,11 @@ export class SensorChartCardEditor extends LitElement {
     private setEntity(index: number, data: Record<string, unknown>): void {
         const entities = [...this.config.entities];
         const before = entities[index]!;
-        const line = lineOf(data, forecastValues(before, this.hass!));
-        const list = ({ entity, forecast }: EntityConfig) => `${forecast?.entity || entity} ${forecast?.attribute}`;
+        const line = lineOf(data, listValues(before, this.hass!));
         // A value picked from one list means nothing in another.
-        if (line.forecast && list(line) !== list(before)) delete line.forecast.value;
+        if (line.entity !== before.entity || line.attribute !== before.attribute) delete line.value;
         entities[index] = line;
-        const typed = ["name", "factor", "forecast_factor", "forecast_hours_ahead", "forecast_hours_back"];
+        const typed = ["name", "factor", "hours_back", "hours_ahead"];
         this.commit({ ...this.config, entities }, typedOnly(lineData(line), lineData(before), typed));
     }
 

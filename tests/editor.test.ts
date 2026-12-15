@@ -46,18 +46,15 @@ describe("the editor's data", () => {
         });
     });
 
-    it("takes a line's forecast apart for the form and puts it back, without the defaults", () => {
-        const forecast = { entity: "sensor.later", attribute: "hours", value: "gust", hours_back: 3 };
-        const line = { entity: "sensor.wind", forecast, name: "Wind" };
-        const data = lineData(line, ["speed", "gust"]);
-        expect(data).toMatchObject({ forecast: true, forecast_attribute: "hours", forecast_hours_ahead: 24, forecast_value: "gust" });
-        expect(lineOf(data, ["speed", "gust"])).toEqual(line);
-        expect(lineOf({ ...data, forecast_value: "speed" }, ["speed", "gust"]).forecast).not.toHaveProperty("value");
+    it("keeps a line's attribute with its hours, and the value only when it isn't the list's first", () => {
+        const line = { entity: "sensor.wind", attribute: "hours", value: "gust", hours_back: 0, hours_ahead: 48, dashed: true };
+        const values = ["speed", "gust"];
+        expect(lineOf(lineData(line, values), values)).toEqual(line);
+        expect(lineOf({ ...lineData(line, values), value: "speed" }, values)).not.toHaveProperty("value");
     });
 
-    it("keeps a forecast just turned on, and drops all of one turned off", () => {
-        expect(lineOf({ ...lineData({ entity: "sensor.wind" }), forecast: true })).toEqual({ entity: "sensor.wind", forecast: {} });
-        const on = lineData({ entity: "sensor.wind", forecast: { attribute: "hours" } });
-        expect(lineOf({ ...on, forecast: false })).toEqual({ entity: "sensor.wind" });
+    it("drops what only an attribute has when there is none", () => {
+        const data = lineData({ entity: "sensor.wind", attribute: "hours", value: "gust", hours_back: 3, hours_ahead: 48 });
+        expect(lineOf({ ...data, attribute: undefined })).toEqual({ entity: "sensor.wind" });
     });
 });

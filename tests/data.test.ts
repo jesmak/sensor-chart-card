@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { heldAt, historyPoints, listPoints, nearest, numberKeys, periodFor, statisticPoints, thin } from "../src/data";
+import { heldAt, historyPoints, listPoints, nearest, numberKeys, periodFor, statisticPoints, thin, valueAt, within } from "../src/data";
 import type { Point } from "../src/data";
 
 const HOUR = 3_600_000;
@@ -121,5 +121,41 @@ describe("nearest", () => {
         ];
         expect(nearest(points, 12, 15)).toEqual([0, 1]);
         expect(nearest(points, 100, 15)).toBeUndefined();
+    });
+});
+
+describe("a list whose points are far apart", () => {
+    const points: Point[] = [
+        [0, 10],
+        [100, 20],
+        [200, null],
+        [300, 5],
+    ];
+
+    it("has a value between its points, but none outside them or in a break", () => {
+        expect([0, 50, 100, 150, 200, 250, 300, 301, -1].map((time) => valueAt(points, time)?.[1])).toEqual([
+            10,
+            15,
+            20,
+            undefined,
+            undefined,
+            undefined,
+            5,
+            undefined,
+            undefined,
+        ]);
+    });
+
+    it("reaches from one end of the span to the other, also with no point inside it", () => {
+        expect(within(points, 40, 60)).toEqual([
+            [40, 14],
+            [60, 16],
+        ]);
+        expect(within(points, 50, 250)).toEqual([
+            [50, 15],
+            [100, 20],
+            [200, null],
+        ]);
+        expect(within(points, 400, 500)).toEqual([]);
     });
 });

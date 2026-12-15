@@ -33,8 +33,7 @@ describe("setConfig", () => {
             { hours_to_show: 0 },
             { layout: "lines" },
             { period: "week" },
-            { entities: [{ entity: "sensor.dust", forecast: true }] },
-            { entities: [{ entity: "sensor.dust", forecast: { hours_back: -1 } }] },
+            { entities: [{ entity: "sensor.dust", attribute: "hours", hours_back: -1 }] },
         ]) {
             expect(() => card({ type, entities, ...bad }), JSON.stringify(bad)).toThrow();
         }
@@ -90,16 +89,29 @@ describe("fetching", () => {
         expect(callWS.mock.calls[0]![0]).toMatchObject({ period: "5minute", statistic_ids: ["sensor.dust"] });
     });
 
-    it("asks one sensor drawn twice only once, and nothing for a forecast", async () => {
+    it("asks one sensor drawn twice only once, and nothing for an attribute", async () => {
         const callWS = vi.fn(async () => ({ "sensor.dust": [{ start: Date.now() - 600_000, mean: 4 }] }));
-        const lines = [
-            ...entities,
-            { entity: "sensor.dust", faint: true },
-            { entity: "sensor.dust", forecast: { entity: "sensor.later" } },
-        ];
+        const lines = [...entities, { entity: "sensor.dust", faint: true }, { entity: "sensor.later", attribute: "hours" }];
         await shown({ entities: lines }, callWS);
         expect(callWS).toHaveBeenCalledTimes(1);
         expect(callWS).toHaveBeenCalledWith(expect.objectContaining({ statistic_ids: ["sensor.dust"] }));
+    });
+
+    it("draws a line from an attribute without fetching it, and keeps the measured sensor's reading beside the title", async () => {
+        const callWS = vi.fn(async () => ({ "sensor.dust": [{ start: Date.now() - 600_000, mean: 4 }] }));
+        const element = card({ type, entities: [...entities, { entity: "sensor.normal", attribute: "normal", dashed: true }] });
+        const day = 24 * 3600_000;
+        const normal = [-2, -1, 0, 1].map((days) => ({ time: new Date(Date.now() + days * day).toISOString(), value: 7 }));
+        const { states, ...rest } = hass(callWS);
+        element.hass = {
+            ...rest,
+            states: { ...states, "sensor.normal": { entity_id: "sensor.normal", state: "7", attributes: { normal } } },
+        } as unknown as HomeAssistant;
+        document.body.append(element);
+        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        expect(callWS).toHaveBeenCalledTimes(1);
+        expect(callWS).toHaveBeenCalledWith(expect.objectContaining({ statistic_ids: ["sensor.dust"] }));
+        expect(element.shadowRoot!.querySelector(".main")!.textContent).toContain("4");
     });
 
     it("says there is no data when the recorder fails, rather than loading forever", async () => {
@@ -248,12 +260,16 @@ describe("pixels", () => {
     });
 });
 
-describe("a forecast", () => {
+describe("a line from an attribute", () => {
     const HOUR = 3_600_000;
     const now = Date.now();
-    const list = [-5, -2, 1, 30, 60].map((hours) => ({ time: new Date(now + hours * HOUR).toISOString(), price: hours + 10, low: hours }));
+    const list = [-5, -2, 1, 30, 60].map((hours) => ({
+        time: new Date(now + hours * HOUR).toISOString(),
+        price: hours + 10,
+        low: hours - 100,
+    }));
     const state = (attributes: object) => ({ state: "40", attributes });
-    const later = { entity: "sensor.later", attribute: "hours" };
+    const later = { entity: "sensor.later", attribute: "hours", name: "Later", factor: 1 };
 
     interface Drawn {
         name: string;
@@ -261,10 +277,10 @@ describe("a forecast", () => {
     }
 
     /** The drawn lines of the sensors given, whose measured lines end at 4 ten minutes ago. */
-    const drawn = async (lines: object[], own: object = {}) => {
-        const element = card({ type, entities: lines.map((line) => ({ entity: "sensor.dust", name: "Dust", factor: 0.1, ...line })) });
+    const drawn = async (...lines: object[]) => {
+        const element = card({ type, entities: [{ entity: "sensor.dust", name: "Dust", factor: 0.1 }, ...lines] });
         element.hass = {
-            states: { "sensor.dust": state(own), "sensor.later": state({ hours: list }) },
+            states: { "sensor.dust": state({}), "sensor.later": state({ hours: list }) },
             language: "en",
             callWS: async () => ({ "sensor.dust": [{ start: now - 750_000, mean: 40 }] }),
         } as unknown as HomeAssistant;
@@ -274,12 +290,23 @@ describe("a forecast", () => {
         const inside = element as unknown as {
             lines(): Drawn[];
             at(time: number, lines: Drawn[]): { line: Drawn }[];
+            point(event: object, lines: Drawn[]): void;
             span: [number, number];
             now: number;
+            hover?: number;
         };
         const made = inside.lines();
         return {
             names: made.map(({ name }) => name),
+            /** The time the pointer's line stands at, when the pointer is at another. */
+            pointed: (time: number) => {
+                const [start, end] = inside.span;
+                const currentTarget = { getBoundingClientRect: () => ({ left: 0, width: 1 }) };
+                inside.point({ currentTarget, clientX: (time - start) / (end - start) }, made);
+                return inside.hover;
+            },
+            /** When the measured line's reading is from. */
+            measured: made[0]!.points[0]![0],
             values: made[1]?.points.map(([, value]) => value),
             ahead: (inside.span[1] - inside.now) / HOUR,
             /** The lines the popup has a value for at a time. */
@@ -287,35 +314,86 @@ describe("a forecast", () => {
         };
     };
 
-    it("goes on from the measured line for a day, or for as long as it is set to", async () => {
-        expect(await drawn([{ forecast: later }])).toMatchObject({ values: [4, 11], ahead: 24 });
-        expect(await drawn([{ forecast: { ...later, hours_ahead: 48 } }])).toMatchObject({ values: [4, 11, 40], ahead: 48 });
+    const at = (hours: number) => hours + 10;
+
+    it("goes past now for as long as it is set to, and the chart with the one that goes the furthest", async () => {
+        const one = await drawn({ ...later, hours_back: 0, hours_ahead: 20 }, { ...later, hours_ahead: 48 });
+        expect(one.ahead).toBe(48);
+        expect(one.values!.map((value) => Math.round(value!))).toEqual([at(0), at(1), at(20)]);
     });
 
-    it("is drawn over the measured line as far back as it is set to", async () => {
-        expect((await drawn([{ forecast: { ...later, hours_back: 3 } }])).values).toEqual([8, 11]);
+    it("is drawn for the time the chart has when it isn't told, and doesn't make the chart longer", async () => {
+        const all = await drawn(later);
+        expect(all.ahead).toBe(0);
+        expect(all.values!.map((value) => Math.round(value!))).toEqual([at(-5), at(-2), at(0)]);
     });
 
-    it("has only its own points in the popup, not the measured one it starts from", async () => {
-        expect((await drawn([{ forecast: later }])).at(now - HOUR / 6)).toEqual(["Dust"]);
-        expect((await drawn([{ forecast: { ...later, hours_back: 3 } }])).at(now - 2 * HOUR)).toEqual(["Forecast"]);
+    it("has a value in the popup at any time it is drawn for", async () => {
+        const { at: named } = await drawn({ ...later, hours_back: 3, hours_ahead: 48 });
+        expect(named(now - 2.5 * HOUR)).toEqual(["Later"]);
+        expect(named(now + 20 * HOUR)).toEqual(["Later"]);
+        expect(named(now - 4 * HOUR)).toEqual([]);
     });
 
-    it("draws the number that is picked", async () => {
-        expect((await drawn([{ forecast: { ...later, value: "low" } }])).values).toEqual([4, 1]);
+    it("names the line with the highest value still ahead by its own name", async () => {
+        const low = { ...later, name: "Low", value: "low", hours_ahead: 48 };
+        const element = card({ type, entities: [low, { ...later, name: "Price", hours_ahead: 48 }] });
+        element.hass = { states: { "sensor.later": state({ hours: list }) }, language: "en" } as unknown as HomeAssistant;
+        document.body.append(element);
+        await element.updateComplete;
+        expect(element.shadowRoot!.textContent).toMatch(/Price at most 58 /);
     });
 
-    it("is named by its line when there are several, and the longest sets how far the chart reaches", async () => {
-        const both = await drawn([{ forecast: { ...later, hours_ahead: 48 } }, { name: "Pollen", forecast: later }]);
-        expect(both).toMatchObject({ names: ["Dust", "Dust, forecast", "Pollen", "Pollen, forecast"], ahead: 48 });
+    it("leaves the pointer's line to the measured points where there are some", async () => {
+        const { pointed, measured } = await drawn({ ...later, hours_ahead: 48 });
+        expect(pointed(measured - 60_000)).toBe(measured);
+        expect(pointed(now + 20 * HOUR)).toBeCloseTo(now + 20 * HOUR, -3);
     });
 
-    it("is read from the line's own sensor with the line's factor when it has no entity of its own", async () => {
-        expect((await drawn([{ forecast: { attribute: "hours" } }], { hours: list })).values).toEqual([4, 1.1]);
-        expect((await drawn([{ forecast: { attribute: "hours", factor: 1 } }], { hours: list })).values).toEqual([4, 11]);
+    it("has its value in the legend only when nothing measured is drawn", async () => {
+        const named = async (...lines: object[]) => {
+            const element = card({ type, layout: "values", entities: lines });
+            element.hass = {
+                states: {
+                    "sensor.dust": state({}),
+                    "sensor.pollen": state({}),
+                    "sensor.later": state({ hours: list }),
+                    "sensor.also": state({}),
+                },
+                language: "en",
+                callWS: async () => ({}),
+            } as unknown as HomeAssistant;
+            document.body.append(element);
+            await element.updateComplete;
+            return [...element.shadowRoot!.querySelectorAll(".readings .name")].map((name) => name.textContent!.trim());
+        };
+        const also = { entity: "sensor.also", attribute: "hours", name: "Also" };
+        const measured = [
+            { entity: "sensor.dust", name: "Dust" },
+            { entity: "sensor.pollen", name: "Pollen" },
+        ];
+        expect(await named(...measured, later)).toEqual(["Dust", "Pollen"]);
+        expect(await named(later, also)).toEqual(["Later", "Also"]);
     });
 
-    it("is not drawn, and takes no room, before its attribute is picked", async () => {
-        expect(await drawn([{ forecast: {} }])).toMatchObject({ names: ["Dust"], ahead: 0 });
+    it("marks now and the time after it, unless told not to", async () => {
+        const marks = async (options: object, line: object = { ...later, hours_ahead: 48 }) => {
+            const element = card({ type, ...options, entities: [line] });
+            element.hass = { states: { "sensor.later": state({ hours: list }) }, language: "en" } as unknown as HomeAssistant;
+            document.body.append(element);
+            Object.assign(element, { plotWidth: 400, plotHeight: 100 });
+            await element.updateComplete;
+            return ["rect.ahead", "line.now"].filter((part) => element.shadowRoot!.querySelector(part));
+        };
+        expect(await marks({})).toEqual(["rect.ahead", "line.now"]);
+        expect(await marks({ now_line: false })).toEqual(["rect.ahead"]);
+        expect(await marks({ future_background: false })).toEqual(["line.now"]);
+        expect(await marks({ now_line: false, future_background: false })).toEqual([]);
+        expect(await marks({}, later)).toEqual([]);
+    });
+
+    it("draws the number that is picked, times the factor", async () => {
+        const { values } = await drawn({ ...later, value: "low", factor: 10, hours_back: 1, hours_ahead: 0 });
+        expect(values!.map((value) => Math.round(value!))).toEqual([-1010, -1000]);
     });
 });
