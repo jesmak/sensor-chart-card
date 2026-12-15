@@ -1,0 +1,6 @@
+{
+    "name": "Sensor chart card",
+    "render_readme": true,
+    "filename": "sensor-chart-card.js",
+    "homeassistant": "2026.9.3"
+}
