@@ -975,6 +975,8 @@ var en_default = {
     today_highest: "at most {value} today",
     loading: "Loading",
     no_data: "No data from this time",
+    no_entity: "Entity not found",
+    fetch_failed: "Couldn't get the data. Trying again in a minute.",
     invalid_entities: "The card needs at least one line, and every line needs an entity",
     invalid_limits: "Every limit needs a number as its value",
     invalid_scale: "The scale's minimum must be lower than its maximum, and both must be numbers",
@@ -986,7 +988,7 @@ var en_default = {
     layout_values: "Values under the title",
     layout_names: "Names at the lines' ends",
     title: "Title",
-    title_helper: "Left empty, the title shown is the sensor's name, or Sensors when there are several. If a space is set as its content, the title is hidden.",
+    title_helper: "Left empty, the title shown is the sensor's name, or Sensors when there are several. If a space is set as its content, the title is hidden. With no title and no icon the whole header is hidden, unless it says something else too.",
     icon: "Icon",
     entities: "Lines",
     entities_none: "No lines",
@@ -1064,6 +1066,8 @@ var fi_default = {
     today_highest: "t\xE4n\xE4\xE4n enint\xE4\xE4n {value}",
     loading: "Ladataan",
     no_data: "Ei tietoja t\xE4lt\xE4 ajalta",
+    no_entity: "Entiteetti\xE4 ei l\xF6ydy",
+    fetch_failed: "Tietoja ei saatu. Yritet\xE4\xE4n uudelleen minuutin p\xE4\xE4st\xE4.",
     invalid_entities: "Kortti tarvitsee v\xE4hint\xE4\xE4n yhden viivan, ja jokaisella viivalla on oltava entiteetti",
     invalid_limits: "Jokaisella rajalla on oltava lukuarvo",
     invalid_scale: "Asteikon alarajan on oltava yl\xE4rajaa pienempi, ja molempien on oltava lukuja",
@@ -1075,7 +1079,7 @@ var fi_default = {
     layout_values: "Arvot otsikon alla",
     layout_names: "Nimet viivojen p\xE4iss\xE4",
     title: "Otsikko",
-    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n anturin nimi, tai Anturit, jos antureita on useita. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan.",
+    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n anturin nimi, tai Anturit, jos antureita on useita. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan. Ilman otsikkoa ja kuvaketta koko otsikkorivi piilotetaan, jos siin\xE4 ei ole muuta tietoa.",
     icon: "Kuvake",
     entities: "Viivat",
     entities_none: "Ei viivoja",
@@ -1189,7 +1193,7 @@ var number = (options = {}) => ({ number: { mode: "box", step: "any", ...options
 function topSchema(text) {
   return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
 }
-function entitySchema({ attribute }, values, text) {
+function entitySchema({ attribute }, values, raw, text) {
   return [
     { name: "entity", required: true, selector: { entity: { filter: { domain: DOMAINS } } } },
     { name: "name", selector: { text: {} } },
@@ -1200,7 +1204,7 @@ function entitySchema({ attribute }, values, text) {
       ...values.length > 1 ? [{ name: "value", required: true, selector: { select: { mode: "dropdown", options: values } } }] : [],
       { name: "hours_back", selector: number({ min: 0, unit_of_measurement: "h" }) },
       { name: "hours_ahead", selector: number({ min: 0, unit_of_measurement: "h" }) }
-    ] : [dropdown("statistic", STATISTICS, text)],
+    ] : raw ? [] : [dropdown("statistic", STATISTICS, text)],
     { name: "dashed", selector: { boolean: {} } },
     { name: "faint", selector: { boolean: {} } }
   ];
@@ -1243,7 +1247,7 @@ function limitsSchema(config) {
   return [
     ...config.limits?.length ? [
       { name: "color_by_limits", selector: { boolean: {} } },
-      { name: "base_name", selector: { text: {} } },
+      ...config.color_by_limits ? [{ name: "base_name", selector: { text: {} } }] : [],
       { name: "base_color", selector: { ui_color: {} } }
     ] : [],
     interactionsSection()
@@ -1315,6 +1319,7 @@ var SensorChartCardEditor = class extends i4 {
   entityList() {
     const entities = this.config.entities;
     const text = (key) => this.text(key);
+    const raw = periodFor(this.config.hours_to_show ?? Number(DEFAULTS.hours_to_show), this.config.period) === "raw";
     const row = (entity, index) => {
       const open = this.open === index;
       const values = listValues(entity, this.hass);
@@ -1336,7 +1341,7 @@ var SensorChartCardEditor = class extends i4 {
         form: () => b2`<ha-form
                         .hass=${this.hass}
                         .data=${lineData(entity, values)}
-                        .schema=${entitySchema(entity, values, text)}
+                        .schema=${entitySchema(entity, values, raw, text)}
                         .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
                         .computeHelper=${(entry) => helperOf(text, entry.name)}
                         @value-changed=${(event) => {
@@ -1463,6 +1468,40 @@ var GestureDetector = class {
     this.tapTimer = void 0;
   }
 };
+
+// src/format.ts
+function numberLocale({ language, number_format }) {
+  switch (number_format) {
+    case "comma_decimal":
+      return ["en-US", "en"];
+    case "decimal_comma":
+      return ["de", "es", "it"];
+    case "space_comma":
+      return ["fr", "sv", "cs"];
+    case "quote_decimal":
+      return ["de-CH"];
+    case "none":
+      return "en-US";
+    case "system":
+      return void 0;
+    default:
+      return language;
+  }
+}
+var made = /* @__PURE__ */ new Map();
+function formatNumber(format, value, least, most) {
+  const key = [format.language, format.number_format, least, most].join("|");
+  let formatter = made.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(numberLocale(format), {
+      minimumFractionDigits: least,
+      maximumFractionDigits: most,
+      useGrouping: format.number_format === "none" ? false : void 0
+    });
+    made.set(key, formatter);
+  }
+  return formatter.format(value);
+}
 
 // src/look.ts
 var lookHeader = /* @__PURE__ */ (() => i`
@@ -1692,7 +1731,9 @@ function spread(wanted, height, room) {
   return placed;
 }
 var MOST_SPARE = 20;
-function columnsOf(readings, room, gap) {
+function columnsOf(all, room, gap) {
+  let readings = all;
+  while (readings.length > 1 && readings.reduce((sum, { value }) => sum + value + gap, -gap) > room) readings = readings.slice(0, -1);
   const free = room - gap * (readings.length - 1);
   const share = Math.floor(free / readings.length);
   const needs = readings.map(({ name, value }) => Math.max(name, value));
@@ -1779,6 +1820,7 @@ var COLORS_LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#6a4ce2"];
 var COLORS_DARK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#9887ef"];
 var LIMIT_COLORS = ["#ffd23a", "#ff9233", "#f0525f", "#a874f5"];
 var BASE_COLOR = "var(--success-color, #43a047)";
+var LEVEL_MIX = "color-mix(in srgb, var(--level) 75%, var(--primary-text-color))";
 function cssColor(color) {
   return /^[a-z-]+$/.test(color) ? `var(--${color}-color, ${color})` : color;
 }
@@ -1801,6 +1843,7 @@ var SensorChartCard = class extends i4 {
     this.tipWidth = 0;
     this.narrow = false;
     this.columns = "";
+    this.readingsShown = Infinity;
     /** The fetched rows as points, made once for each fetch, as raw history can have tens of thousands of rows. */
     this.points = /* @__PURE__ */ new Map();
     this.tried = "";
@@ -1908,21 +1951,39 @@ var SensorChartCard = class extends i4 {
   get low() {
     return this.config?.chart_height === void 0 && this.chartRows === HALF_ROW;
   }
-  /** The card's height in pixels: its rows', or with a chart height in pixels what its parts add up to. */
+  /** The title set, as text, since YAML reads one like 2024 as a number. Undefined when none is set. */
+  get givenTitle() {
+    const title = this.config?.title;
+    return title == null ? void 0 : String(title).trim();
+  }
+  /** Whether there is a title, an icon or a reading to show. A title that isn't set has a name in its place. */
+  get hasHeader() {
+    return this.givenTitle !== "" || !!this.config?.icon || !!this.mainEntity;
+  }
+  /** What the card's parts add up to around a chart height in pixels. */
+  partsPx(chart, padding) {
+    const under = this.hasValues ? VALUES_PX : this.hasSub ? SUB_PX : 0;
+    return padding + (this.hasHeader ? HEADER_PX : 0) + under + PLOT_GAP_PX + chart + AXIS_PX;
+  }
+  /** The card's rows in a sections view. They count the wide padding at every width, so the width never changes them. */
+  get rowCount() {
+    const chart = this.config?.chart_height;
+    return chart === void 0 ? Math.floor(this.chartRows + 2) : Math.ceil((this.partsPx(chart, PADDING_PX.wide) + 8) / 64);
+  }
+  /** The card's height in pixels: its rows', or outside a sections view with a chart height in pixels what its parts add up to. */
   get heightPx() {
     const chart = this.config?.chart_height;
-    if (chart === void 0) return Math.floor(this.chartRows + 2) * 64 - 8;
-    const under = this.hasValues ? VALUES_PX : this.hasSub ? SUB_PX : 0;
-    const content = (this.narrow ? PADDING_PX.narrow : PADDING_PX.wide) + HEADER_PX + under + PLOT_GAP_PX + chart + AXIS_PX;
-    return this.layout === "grid" ? Math.ceil((content + 8) / 64) * 64 - 8 : content;
+    if (chart === void 0 || this.layout === "grid") return this.rowCount * 64 - 8;
+    return this.partsPx(chart, this.narrow ? PADDING_PX.narrow : PADDING_PX.wide);
   }
   /** The card's height in 50 px units, as Home Assistant counts it, a pixel less so its own rounding takes no row more. */
   getCardSize() {
     return (this.heightPx - 1) / 50;
   }
   getGridOptions() {
-    const rows = Math.ceil((this.heightPx + 8) / 64);
-    const least = this.hasValues && this.measured.length > 3 ? 12 : 9;
+    const rows = this.rowCount;
+    const measured = this.entities.filter((entity) => !entity.attribute).length;
+    const least = this.hasValues && (measured || this.entities.length) > 3 ? 12 : 9;
     return { columns: 12, min_columns: least, rows, min_rows: rows, max_rows: rows };
   }
   connectedCallback() {
@@ -1942,7 +2003,8 @@ var SensorChartCard = class extends i4 {
   shouldUpdate(changed) {
     if (changed.size > 1 || !changed.has("hass")) return true;
     const old = changed.get("hass");
-    if (!old || !this.hass || old.language !== this.hass.language || old.themes !== this.hass.themes) return true;
+    if (!old || !this.hass || old.language !== this.hass.language || old.locale !== this.hass.locale || old.themes !== this.hass.themes)
+      return true;
     return this.entities.some(({ entity }) => old.states[entity] !== this.hass.states[entity]);
   }
   /** Fetches the points again once they are old enough. The first fetch is the first update's. */
@@ -2021,7 +2083,10 @@ var SensorChartCard = class extends i4 {
     const legend = plot.querySelector(".look-legend");
     this.legendHeight = legend?.offsetHeight ?? 0;
     if (legend) {
-      const items = [...legend.children].map((item) => item.offsetWidth + 1);
+      const items = [...legend.children].map((item) => {
+        const name = item.querySelector(".cut");
+        return item.offsetWidth - name.offsetWidth + name.querySelector("span").offsetWidth + 1;
+      });
       this.legendWidth = wrappedWidth(items, LEGEND_GAP_PX, plot.clientWidth - 16 - LEGEND_PADDING_PX) + LEGEND_PADDING_PX;
     }
     const ends = [...card.querySelectorAll(".end-name b span")].map((value) => value.offsetWidth + 1);
@@ -2031,6 +2096,10 @@ var SensorChartCard = class extends i4 {
     const content = NAMES_START_PX + MARK_PX + Math.max(0, ...names) + NAME_GAP_PX + this.endWidth;
     this.namesWidth = Math.min(content, Math.floor(frame * NAMES_SHARE));
     this.frameWidth = frame;
+    for (const name of plot.querySelectorAll(".cut")) {
+      const whole = name.scrollWidth > name.clientWidth ? name.textContent.trim() : "";
+      if (name.title !== whole) name.title = whole;
+    }
     this.tipWidth = card.querySelector(".look-tip")?.offsetWidth ?? this.tipWidth;
     const values = card.querySelector(".readings");
     if (!values) return;
@@ -2038,7 +2107,9 @@ var SensorChartCard = class extends i4 {
       name: reading.querySelector(".name span").offsetWidth + 1,
       value: reading.querySelector(".value").offsetWidth + 1
     }));
-    this.columns = columnsOf(widths, values.clientWidth, VALUES_GAP_PX).map((width) => `${width}px`).join(" ");
+    const columns = columnsOf(widths, values.clientWidth, VALUES_GAP_PX);
+    this.columns = columns.map((width) => `${width}px`).join(" ");
+    this.readingsShown = columns.length;
   }
   /** The start and the end of the time drawn. Days are drawn whole. */
   get span() {
@@ -2084,8 +2155,8 @@ var SensorChartCard = class extends i4 {
     const fetched = this.rowsFor === this.fetchKey ? this.rows.get(entity) : void 0;
     if (!fetched) return [];
     const key = [entity, factor, statistic].join("|");
-    const made = this.points.get(key);
-    if (made) return made;
+    const made2 = this.points.get(key);
+    if (made2) return made2;
     let points = [];
     if (fetched.statistics) {
       points = statisticPoints(fetched.statistics, this.period, statistic, factor);
@@ -2129,10 +2200,15 @@ var SensorChartCard = class extends i4 {
     return b2`<ha-card class="${this.narrow ? "narrow" : ""}" style="height: ${this.heightPx}px"
             ><div class="content">
                 ${this.header(lines)} ${this.hasSub ? b2`<div class="look-sub sub">${this.sub(lines, scale)}</div>` : A}
-                ${this.hasValues ? b2`<div class="readings" style="grid-template-columns: ${this.columns || "none"}">${this.valued(lines).map((line) => this.readingOf(line, scale))}</div>` : A}
+                ${this.hasValues ? b2`<div class="readings" style="grid-template-columns: ${this.columns || "none"}">${this.valued(lines).map((line, index) => this.readingOf(line, scale, index < this.readingsShown))}</div>` : A}
                 <div class="frame" style=${chart === void 0 ? A : `flex: 0 0 ${chart}px`}>
                     <div
                         class="look-plot"
+                        tabindex="0"
+                        role="group"
+                        aria-label=${this.spoken(lines, scale)}
+                        @keydown=${(event) => this.step(event, lines)}
+                        @blur=${() => this.hover = void 0}
                         @pointermove=${(event) => this.point(event, lines)}
                         @pointerdown=${(event) => this.point(event, lines)}
                         @pointerleave=${(event) => event.pointerType === "mouse" && (this.hover = void 0)}
@@ -2149,13 +2225,14 @@ var SensorChartCard = class extends i4 {
   }
   /** The icon, the title and the one sensor's reading. With nothing to hold, the row is left out and the chart has its room. */
   header(lines) {
-    const { icon, title: given } = this.config;
+    if (!this.hasHeader) return A;
+    const { icon } = this.config;
     const main = this.mainEntity;
-    const title = (given ?? (main ? lines.find((line) => line.config === main)?.name ?? "" : this.text("common.default_title"))).trim();
-    if (!title && !icon && !main) return A;
+    const title = this.givenTitle ?? (main ? lines.find((line) => line.config === main)?.name ?? "" : this.text("common.default_title"));
     const value = main ? lines.find((line) => line.config === main)?.value ?? null : null;
     const level = value !== null && this.config.color_by_limits ? `--level: ${this.limitColor(levelOf(value, this.limits))}` : "";
-    return b2`<div class="look-header">
+    const state = level ? `${level}; --look-state: ${LEVEL_MIX}` : A;
+    return b2`<div class="look-header" style=${state}>
             ${icon ? b2`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : A}
             <span class="look-title" title=${title}>${title}</span>
             ${main ? this.tappable(
@@ -2193,8 +2270,8 @@ var SensorChartCard = class extends i4 {
     const said = parts.join(" \xB7 ");
     return b2`${dot}<span title=${said}>${said}</span>`;
   }
-  /** A sensor's name over its reading, which has a dot in the line's colour before it. */
-  readingOf(line, scale) {
+  /** A sensor's name over its reading, which has a dot in the line's colour before it. One left out is still measured. */
+  readingOf(line, scale, shown) {
     return this.tappable(
       line.config.entity,
       b2`<span class="name" title=${line.name}><span>${line.name}</span></span>
@@ -2202,7 +2279,7 @@ var SensorChartCard = class extends i4 {
                     ><i class="dot" style="background: ${line.color}"></i
                     >${this.number(line.value, scale)}${this.unit ? b2`<small>${this.unit}</small>` : A}</span
                 >`,
-      "reading"
+      shown ? "reading" : "reading left-out"
     );
   }
   /** Whether the limits colour the line. A fainter one, which goes with another, keeps its own colour. */
@@ -2217,8 +2294,10 @@ var SensorChartCard = class extends i4 {
   }
   /** The plot's text while there is nothing to draw. */
   message() {
-    const loading = this.rowsFor !== this.fetchKey && !this.failed && this.measured.length;
-    return b2`<span class="message">${this.text(loading ? "common.loading" : "common.no_data")}</span>`;
+    const missing = this.entities.length > 0 && this.entities.every(({ entity }) => !this.hass.states[entity]);
+    const loading = this.rowsFor !== this.fetchKey && this.measured.length;
+    const key = missing ? "no_entity" : this.failed ? "fetch_failed" : loading ? "loading" : "no_data";
+    return b2`<span class="message">${this.text(`common.${key}`)}</span>`;
   }
   /** Everything inside the plot: the zones or the limits, the grid, the lines, and the plates over them. */
   plot(lines, scale, start, end) {
@@ -2263,13 +2342,14 @@ var SensorChartCard = class extends i4 {
             </svg>
             ${this.scalePlates(scale, grid, inView, y3, floor, top, zoned?.side === "left" ? zoned.tops : [])} ${zoned?.plates}
             ${this.layoutName === "names" ? A : this.beyond(scale, limits, legend, floor, y3, drawn)}
-            ${legend ? b2`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : A}>${this.valued(lines).map((line) => this.legendItem(line, scale))}</div>` : A}`;
+            ${legend ? b2`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : A}>${this.valued(lines).map((line, index, all) => this.legendItem(line, scale, index === all.length - 1))}</div>` : A}`;
   }
-  legendItem(line, scale) {
+  /** A line's name and value. The last one has the unit, which is everyone's. */
+  legendItem(line, scale, last) {
     return this.tappable(
       line.config.entity,
-      b2`<i class="dot" style="background: ${line.color}"></i><span class="cut">${line.name}</span
-                ><b>${this.number(line.value, scale)}</b>`,
+      b2`<i class="dot" style="background: ${line.color}"></i><span class="cut"><span>${line.name}</span></span
+                ><b>${this.number(line.value, scale)}${last && this.unit ? ` ${this.unit}` : ""}</b>`,
       "item"
     );
   }
@@ -2300,32 +2380,39 @@ var SensorChartCard = class extends i4 {
   /** The side of the plot where the lines pass behind fewer of the plates, the usual one when there is no difference. */
   freerSide(usual, plates, drawn) {
     const crossed = (side) => plates.reduce((sum, { text, top }) => {
-      const width = LIMIT_PLATE_PX + text.length * CHARACTER_PX;
+      const width = Math.min(LIMIT_PLATE_PX + text.length * CHARACTER_PX, this.plotWidth - 6);
       const left = side === "left" ? 3 : this.plotWidth - 3 - width;
       return sum + drawn.filter((line) => crosses(line, { left, right: left + width, top, bottom: top + PLATE_PX })).length;
     }, 0);
     const other = usual === "left" ? "right" : "left";
     return crossed(other) < crossed(usual) ? other : usual;
   }
-  /** Each zone's number and name over its lower edge, the lower zone's first where two don't fit, with where they went. */
+  /** Each zone's name and number over its lower edge, the lower zone's first where two don't fit, with where they went. */
   zonePlates(inView, y3, height, roof, drawn) {
     let last = Infinity;
     const placed = inView.flatMap(({ value, name, level }) => {
       const top = Math.max(roof, y3(value) - PLATE_PX);
       if (last - top < PLATE_PX || top + PLATE_PX > height) return [];
       last = top;
-      return [{ level, top, text: `${this.limitNumber(value)} ${name || this.unit}` }];
+      const number2 = `${this.limitNumber(value)}${!name && this.unit ? ` ${this.unit}` : ""}`;
+      return [{ level, top, name, number: number2, text: `${name ?? ""} ${number2}` }];
     });
     const side = this.freerSide("left", placed, drawn);
     return {
       side,
       tops: placed.map(({ top }) => top),
-      plates: placed.map(({ level, top, text }) => this.limitPlate(level, text, `${side}: 3px; top: ${top}px`))
+      plates: placed.map(
+        ({ level, top, name, number: number2 }) => this.limitPlate(this.limitDot(level), name, number2, `${side}: 3px; top: ${top}px`)
+      )
     };
   }
-  limitPlate(level, text, style) {
+  limitDot(level) {
+    return b2`<i class="dot" style="background: ${this.limitColor(level)}"></i>`;
+  }
+  /** A limit's name and number. A name too long for the plot is cut, the number never. */
+  limitPlate(mark, name, number2, style) {
     return b2`<span class="look-plate limit-plate" style=${style}
-            ><i class="dot" style="background: ${this.limitColor(level)}"></i>${text}</span
+            >${mark} ${name ? b2`<span class="cut">${name}</span> ` : A}<span class="whole">${number2}</span></span
         >`;
   }
   /**
@@ -2349,7 +2436,7 @@ var SensorChartCard = class extends i4 {
       const top = Math.min(height - PLATE_PX, Math.max(1, y3(value) - PLATE_PX / 2));
       if (last - top < PLATE_PX) return [];
       last = top;
-      return [this.limitPlate(level, this.limitNumber(value), `right: 3px; top: ${top}px`)];
+      return [this.limitPlate(this.limitDot(level), void 0, this.limitNumber(value), `right: 3px; top: ${top}px`)];
     });
     return [
       ...placed.map(
@@ -2367,12 +2454,12 @@ var SensorChartCard = class extends i4 {
     const { limit, above } = found;
     const top = above ? legend ? this.legendHeight + 6 : 3 : floor - 3 - PLATE_PX;
     if (top < 0 || top + PLATE_PX > floor) return A;
-    const text = `${limit.name ? `${limit.name} ` : ""}${this.limitNumber(limit.value)}`;
+    const number2 = this.limitNumber(limit.value);
+    const text = `${limit.name ? `${limit.name} ` : ""}${number2}`;
     const taken = scale.ticks.some((tick) => Math.abs(y3(tick) + 2 - top) < PLATE_PX);
     const side = taken ? "right" : this.freerSide("right", [{ text, top }], drawn);
-    return b2`<span class="look-plate limit-plate" style="${side}: 3px; top: ${top}px">
-            <i class="beyond ${above ? "" : "below"}" style="--line: ${this.limitColor(limits.indexOf(limit))}"></i>${text}
-        </span>`;
+    const mark = b2`<i class="beyond ${above ? "" : "below"}" style="--line: ${this.limitColor(limits.indexOf(limit))}"></i>`;
+    return this.limitPlate(mark, limit.name, number2, `${side}: 3px; top: ${top}px`);
   }
   /** The names and values at the plot's right, each at its line's end or its limit's height where there is room. */
   names(lines, scale) {
@@ -2453,6 +2540,28 @@ var SensorChartCard = class extends i4 {
     const measured = all.filter(({ line }) => !line.config.attribute);
     const found = (measured.length ? measured : all).map(({ point }) => point[0]);
     this.hover = found.length ? found.reduce((best, at) => Math.abs(at - time) < Math.abs(best - time) ? at : best) : void 0;
+  }
+  /** The arrow keys go from point to point, starting from the latest, and Home and End to the first and the last. */
+  step(event, lines) {
+    if (event.target !== event.currentTarget || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const measured = lines.filter((line) => !line.config.attribute && line.points.length);
+    const [start, end] = this.span;
+    const times = (measured.length ? measured : lines).flatMap(({ points }) => points.filter(([time, value]) => value !== null && time >= start && time <= end).map(([time]) => time)).sort((a3, b3) => a3 - b3);
+    if (!times.length) return;
+    event.preventDefault();
+    const now = this.hover;
+    const earlier = () => times.filter((time) => time < now).at(-1) ?? times[0];
+    const later = () => times.find((time) => time > now) ?? times.at(-1);
+    if (event.key === "Home") this.hover = times[0];
+    else if (event.key === "End" || now === void 0) this.hover = times.at(-1);
+    else this.hover = event.key === "ArrowLeft" ? earlier() : later();
+  }
+  /** The chart in words: its lines, or while a point is chosen its time and the values there. */
+  spoken(lines, scale) {
+    if (this.hover === void 0) return lines.map(({ name }) => name).join(", ");
+    const unit = this.unit ? ` ${this.unit}` : "";
+    const values = this.at(this.hover, lines).map(({ line, point }) => `${line.name} ${this.number(point[1], scale)}${unit}`);
+    return [this.time(this.hover, this.period === "day" ? "day" : "full"), ...values].join(", ");
   }
   /** The popup beside the pointer's line, on the side with more room: the time, and every line's value then. */
   tip(lines, scale, start, end) {
@@ -2542,6 +2651,9 @@ var SensorChartCard = class extends i4 {
   get language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
   }
+  get numberFormat() {
+    return { language: this.language, number_format: this.hass?.locale?.number_format };
+  }
   text(key) {
     return translate(this.language, key);
   }
@@ -2558,16 +2670,16 @@ var SensorChartCard = class extends i4 {
     const fitting = !scale && Number.isInteger(value) ? 0 : range >= 100 ? 0 : range >= 5 ? 1 : range >= 0.5 ? 2 : 3;
     const digits = this.config?.decimals ?? (Math.abs(value) < 10 ? Math.max(1, fitting) : fitting);
     const least = this.config?.decimals ?? (allDecimals ? digits : 0);
-    return value.toLocaleString(this.language, { minimumFractionDigits: least, maximumFractionDigits: digits });
+    return formatNumber(this.numberFormat, value, least, digits);
   }
   /** A limit's number, with the decimals it was given. */
   limitNumber(value) {
-    return value.toLocaleString(this.language, { maximumFractionDigits: 6 });
+    return formatNumber(this.numberFormat, value, 0, 6);
   }
   /** A number on the scale, all of them with as many decimals as the one that needs the most. */
   tick(value, scale) {
     const digits = Math.max(...scale.ticks.map((tick) => String(tick).split(".")[1]?.length ?? 0));
-    return value.toLocaleString(this.language, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    return formatNumber(this.numberFormat, value, digits, digits);
   }
   time(at, format) {
     const chosen = this.hass?.locale?.time_format;
@@ -2667,7 +2779,7 @@ var SensorChartCard = class extends i4 {
 
                 /* Mixed with the text's own colour, as a yellow can't be read on a light card. */
                 .main.leveled span {
-                    color: color-mix(in srgb, var(--level) 75%, var(--primary-text-color));
+                    color: ${r(LEVEL_MIX)};
                 }
 
                 .sub {
@@ -2717,6 +2829,7 @@ var SensorChartCard = class extends i4 {
                 }
 
                 .readings {
+                    position: relative;
                     flex: none;
                     display: grid;
                     grid-auto-flow: column;
@@ -2740,6 +2853,12 @@ var SensorChartCard = class extends i4 {
                     font-size: 12px;
                     line-height: 16px;
                     color: var(--secondary-text-color);
+                }
+
+                /* Takes no room, and can still be measured for when the card is wider. */
+                .reading.left-out {
+                    position: absolute;
+                    visibility: hidden;
                 }
 
                 /* As wide as its text, so the card can measure it. */
@@ -2775,6 +2894,12 @@ var SensorChartCard = class extends i4 {
                     flex: 1;
                     min-width: 0;
                     touch-action: pan-y;
+                    outline: none;
+                }
+
+                .look-plot:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: 1px;
                 }
 
                 svg {
@@ -2842,11 +2967,19 @@ var SensorChartCard = class extends i4 {
                     stroke-opacity: 0.6;
                 }
 
+                /* Takes the pointer for a cut name's tooltip. The plot still gets its moves, as the plate is inside it. */
                 .limit-plate {
                     display: flex;
                     align-items: center;
                     gap: 4px;
+                    box-sizing: border-box;
+                    max-width: calc(100% - 6px);
+                    pointer-events: auto;
                     color: var(--primary-text-color);
+                }
+
+                .limit-plate .whole {
+                    flex: none;
                 }
 
                 .beyond {
@@ -3047,6 +3180,9 @@ __decorateClass([
 __decorateClass([
   r5()
 ], SensorChartCard.prototype, "columns", 2);
+__decorateClass([
+  r5()
+], SensorChartCard.prototype, "readingsShown", 2);
 __decorateClass([
   r5()
 ], SensorChartCard.prototype, "hover", 2);

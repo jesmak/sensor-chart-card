@@ -10,7 +10,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 /** The most points of raw history drawn. More than a line has pixels shows nothing more. */
-export const MOST_RAW_POINTS = 600;
+const MOST_RAW_POINTS = 600;
 
 /**
  * The period for a time span, coarse enough to keep a line at a few hundred points. A sensor that reports every second

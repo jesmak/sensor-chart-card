@@ -56,10 +56,8 @@ describe("thin", () => {
         for (const index of [12_345, 50_001, 70_007]) expect(kept).toContainEqual(points[index]);
         expect(kept.map(([time]) => time)).toEqual([...kept.map(([time]) => time)].sort((a, b) => a - b));
     });
-});
 
-describe("thin's ends", () => {
-    it("are the first and the last reading, however ordinary", () => {
+    it("keeps the first and the last reading, however ordinary", () => {
         const points: Point[] = Array.from({ length: 21_000 }, (_, i) => [i, Math.sin(i / 50)]);
         const kept = thin(points, 600);
         expect(kept[0]).toEqual(points[0]);

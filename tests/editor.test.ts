@@ -1,9 +1,25 @@
 import { describe, expect, it } from "vitest";
 
-import { configOf, formData, lineData, lineOf } from "../src/editor";
+import { configOf, entitySchema, formData, limitsSchema, lineData, lineOf } from "../src/editor";
 
 const type = "custom:sensor-chart-card";
 const entities = [{ entity: "sensor.dust" }];
+
+describe("the editor's fields", () => {
+    const names = (schema: unknown[]) => schema.map((field) => (field as { name: string }).name);
+
+    it("have a period's value only when the data isn't every reading", () => {
+        const text = (key: string) => key;
+        expect(names(entitySchema({ entity: "sensor.dust" }, [], false, text))).toContain("statistic");
+        expect(names(entitySchema({ entity: "sensor.dust" }, [], true, text))).not.toContain("statistic");
+    });
+
+    it("have the name under the limits only when the limits colour the line", () => {
+        const config = { type, entities, limits: [{ value: 20 }] };
+        expect(names(limitsSchema(config))).not.toContain("base_name");
+        expect(names(limitsSchema({ ...config, color_by_limits: true }))).toContain("base_name");
+    });
+});
 
 describe("the editor's data", () => {
     it("comes back as the same configuration, with no defaults written out", () => {

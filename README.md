@@ -60,32 +60,32 @@ statistics.
 
 Every option can be set in the card's visual editor, except `chart_height`, which is set in YAML.
 
-| Name                | Type    | Description                                                                           | Default               |
-| ------------------- | ------- | ------------------------------------------------------------------------------------- | --------------------- |
-| `type`              | string  | `custom:sensor-chart-card`                                                            | required              |
-| `entities`          | list    | The lines, see [below](#lines)                                                        | required              |
-| `layout`            | string  | How the values and the limits are shown, `zones`, `values` or `names`                 | `zones`               |
-| `title`             | string  | The title. A single space hides it                                                    | The sensor's name     |
-| `icon`              | string  | An icon before the title                                                              |                       |
-| `hours_to_show`     | number  | How many hours of the past are shown                                                  | `24`                  |
-| `period`            | string  | How precise the data is, `auto`, `raw`, `5minute`, `hour` or `day`, see [Data](#data) | `auto`                |
-| `unit`              | string  | The unit shown with the values                                                        | The sensor's own unit |
-| `decimals`          | number  | How many decimals the values have, from 0 to 6                                        | Chosen by the scale   |
-| `limits`            | list    | Limits for the values, see [below](#limits)                                           |                       |
-| `color_by_limits`   | boolean | Colours the line by the limit each of its values is over                              | `false`               |
-| `base_name`         | string  | What values under the lowest limit are called                                         |                       |
-| `base_color`        | string  | The colour of values under the lowest limit                                           | Green                 |
-| `soft_min`          | number  | The scale starts here at the latest, and lower when the values need it                |                       |
-| `soft_max`          | number  | The scale reaches at least this, and higher when the values need it                   |                       |
-| `hard_min`          | number  | The scale never goes below this, and the line is cut there                            |                       |
-| `hard_max`          | number  | The scale never goes above this, and the line is cut there                            |                       |
-| `now_line`          | boolean | Draws a line at now, when a line goes on past it                                      | `true`                |
-| `future_background` | boolean | Gives the time after now a background of its own, when a line goes on past now        | `true`                |
-| `chart_rows`        | number  | The chart's height in a sections view's rows, `0.5`, `1`, `2` or `3`                  | `2`                   |
-| `chart_height`      | number  | The chart's height in pixels instead, see [Sizes](#sizes)                             |                       |
-| `tap_action`        | action  | What a tap on a sensor's value or name does                                           | `more-info`           |
-| `hold_action`       | action  | What holding it does                                                                  | `none`                |
-| `double_tap_action` | action  | What a double tap on it does                                                          | `none`                |
+| Name                | Type    | Description                                                                                          | Default               |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------- | --------------------- |
+| `type`              | string  | `custom:sensor-chart-card`                                                                           | required              |
+| `entities`          | list    | The lines, see [below](#lines)                                                                       | required              |
+| `layout`            | string  | How the values and the limits are shown, `zones`, `values` or `names`                                | `zones`               |
+| `title`             | string  | The title. A space, or an empty one (`""`) in YAML, hides it                                         | The sensor's name     |
+| `icon`              | string  | An icon before the title, in the limit's colour when `color_by_limits` colours a chart of one sensor |                       |
+| `hours_to_show`     | number  | How many hours of the past are shown                                                                 | `24`                  |
+| `period`            | string  | How precise the data is, `auto`, `raw`, `5minute`, `hour` or `day`, see [Data](#data)                | `auto`                |
+| `unit`              | string  | The unit shown with the values. The default is that of the first line with no `factor`               | The sensor's own unit |
+| `decimals`          | number  | How many decimals the values have, from 0 to 6                                                       | Chosen by the scale   |
+| `limits`            | list    | Limits for the values, see [below](#limits)                                                          |                       |
+| `color_by_limits`   | boolean | Colours the line by the limit each of its values is over                                             | `false`               |
+| `base_name`         | string  | What values under the lowest limit are called                                                        |                       |
+| `base_color`        | string  | The colour of values under the lowest limit                                                          | Green                 |
+| `soft_min`          | number  | The scale starts here at the latest, and lower when the values need it                               |                       |
+| `soft_max`          | number  | The scale reaches at least this, and higher when the values need it                                  |                       |
+| `hard_min`          | number  | The scale never goes below this, and the line is cut there                                           |                       |
+| `hard_max`          | number  | The scale never goes above this, and the line is cut there                                           |                       |
+| `now_line`          | boolean | Draws a line at now, when a line goes on past it                                                     | `true`                |
+| `future_background` | boolean | Gives the time after now a background of its own, when a line goes on past now                       | `true`                |
+| `chart_rows`        | number  | The chart's height in a sections view's rows, `0.5`, `1`, `2` or `3`                                 | `2`                   |
+| `chart_height`      | number  | The chart's height in pixels instead, see [Sizes](#sizes)                                            |                       |
+| `tap_action`        | action  | What a tap on a sensor's value or name does                                                          | `more-info`           |
+| `hold_action`       | action  | What holding it does                                                                                 | `none`                |
+| `double_tap_action` | action  | What a double tap on it does                                                                         | `none`                |
 
 ### Lines
 
@@ -131,26 +131,31 @@ A limit starts at its value and goes on to the next one.
 
 - **The title**, with the sensor's value now beside it when the card shows only one sensor
 - **The lines**, broken where the sensor had no value
-- **The limits** that are within the scale. When none is, the nearest one is named at the top of the chart
+- **The limits** that are within the scale. When none is, the nearest one is named at the edge of the chart it is beyond
 - **The time after now**, when a line goes on past it. In a chart of one measured sensor, the highest value still ahead is
   then under the title, with its time and the name of its line. The `values` layout and a chart of half a row leave it
   out
 
-Pointing at the chart, or tapping it on a touch screen, shows the time and every line's value there. A value beyond a
-hard minimum or maximum is shown as it was, although the line is cut.
+Pointing at the chart, or tapping it on a touch screen, shows the time and every line's value there. With the keyboard,
+the arrow keys go from point to point, and Home and End to the first and the last. A value beyond a hard minimum or
+maximum is shown as it was, although the line is cut.
+
+Numbers are written as the number format in your Home Assistant profile has them.
 
 ### Layouts
 
-- **`zones`** draws the limits as bands of colour behind the lines, each with a thin line, its number and its name at its lower edge. The
-  scale's numbers show too, where a limit isn't in the way. The lines' names and values are inside the chart.
-- **`values`** has each sensor's name and value in a row over the chart, and the limits as dashed lines.
+- **`zones`** draws the limits as bands of colour behind the lines, each with a thin line, its name and its number at its
+  lower edge. The scale's numbers show too, where a limit isn't in the way. The lines' names and values are inside the
+  chart.
+- **`values`** has each sensor's name and value in a row over the chart, and the limits as dashed lines. On a card too
+  narrow for all of them the last values are left out, and pointing at the chart still shows every one.
 - **`names`** has a column at the chart's right with the name and value of every line and limit, level with it where
   there is room.
 
 ### Sizes
 
 In a sections view the card takes two rows more than its chart, so four by default, and the layout tab can't change it.
-It fits from 9 of a section's 12 columns up. In the `values` layout four or more sensors need all 12.
+It fits from 9 of a section's 12 columns up. In the `values` layout four or more values need all 12.
 
 With `chart_rows: 0.5` the card is two rows high. The times are then inside the chart, and the line under the title is
 left out. The `values` layout needs a chart of one row at the least.
@@ -310,6 +315,7 @@ the file the Marketplace installs and is committed to the repository.
 | `src/editor.ts`            | The visual editor                                                         |
 | `src/data.ts`              | History, statistics and attributes' lists as points                       |
 | `src/scale.ts`             | The scale, the limits, the times under the chart and the widths of values |
+| `src/format.ts`            | Numbers in the user's number format                                       |
 | `src/actions.ts`           | Tap, hold and double tap                                                  |
 | `src/look.ts`              | Parts of the look shared with the author's other cards                    |
 | `src/editor-parts.ts`      | Parts of the editor shared with the author's other cards                  |
