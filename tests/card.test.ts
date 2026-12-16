@@ -277,6 +277,34 @@ describe("the title", () => {
     });
 });
 
+describe("the time zone", () => {
+    afterEach(() => void vi.useRealTimers());
+
+    it("is the profile's, except that a chart of daily values has Home Assistant's own days", async () => {
+        const spoken = async (config: object, time_zone: string) => {
+            const start = Date.parse("2026-12-14T15:00:00Z");
+            const element = card({ type, entities, ...config });
+            element.hass = {
+                states: { "sensor.dust": { state: "4", attributes: {} } },
+                language: "en",
+                locale: { language: "en", time_zone, time_format: "24" },
+                config: { time_zone: "Asia/Tokyo" },
+                callWS: async () => ({ "sensor.dust": [{ start, mean: 4 }] }),
+            } as unknown as HomeAssistant;
+            document.body.append(element);
+            await element.updateComplete;
+            await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+            Object.assign(element, { hover: start });
+            await element.updateComplete;
+            return element.shadowRoot!.querySelector(".look-plot")!.getAttribute("aria-label");
+        };
+        vi.useFakeTimers({ now: Date.parse("2026-12-15T05:00:00Z"), toFake: ["Date"] });
+        expect(await spoken({}, "local")).toContain("Mon, 12/14, 17:");
+        expect(await spoken({}, "server")).toContain("Tue, 12/15, 00:");
+        expect(await spoken({ hours_to_show: 720 }, "local")).toMatch(/^Tue, 12\/15,/);
+    });
+});
+
 describe("the legend", () => {
     it("has the unit on its last value only, and follows a changed number format", async () => {
         const element = card({ type, entities: [...entities, { entity: "sensor.pollen" }], unit: "µg", decimals: 1 });

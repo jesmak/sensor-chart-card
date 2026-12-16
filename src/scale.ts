@@ -1,4 +1,5 @@
 /** The chart's two scales: the values' range and its round numbers, and the times under the plot. */
+import { moment, wall } from "./time";
 import type { LimitConfig } from "./types";
 
 export interface ScaleOptions {
@@ -93,21 +94,19 @@ const TIME_STEPS: { unit: TimeUnit; count: number; length: number }[] = [
     ...[1, 2, 3, 6, 12].map((count) => ({ unit: "month" as const, count, length: count * 30 * 24 * HOUR })),
 ];
 
-/** Round times across a span, at most about `most` of them: whole hours, midnights or the firsts of months, in local time. */
-export function timeTicks(start: number, end: number, most: number): { unit: TimeUnit; times: number[] } {
+/** Round times across a span, at most about `most` of them: whole hours, midnights or the firsts of months in the zone. */
+export function timeTicks(start: number, end: number, most: number, zone?: string): { unit: TimeUnit; times: number[] } {
     const { unit, count } = TIME_STEPS.find((step) => (end - start) / step.length <= most + 0.5) ?? TIME_STEPS.at(-1)!;
-    const at = new Date(start);
-    if (unit === "month") at.setMonth(Math.floor(at.getMonth() / count) * count, 1);
-    at.setHours(0, 0, 0, 0);
+    const first = { ...wall(start, zone), hour: 0, minute: 0 };
+    if (unit === "month") Object.assign(first, { month: Math.floor((first.month - 1) / count) * count + 1, day: 1 });
     const times: number[] = [];
-    // The date's own arithmetic keeps midnights at midnight over a change to or from summer time.
-    while (at.getTime() <= end) {
-        if (at.getTime() >= start) times.push(at.getTime());
-        if (unit === "hour") at.setHours(at.getHours() + count);
-        else if (unit === "day") at.setDate(at.getDate() + count);
-        else at.setMonth(at.getMonth() + count);
+    // Each is counted from the first by the clock, so midnights stay at midnight over a change to or from summer time.
+    for (let step = 0; ; step += count) {
+        const at = moment({ ...first, [unit]: first[unit] + step }, zone);
+        if (at > end) return { unit, times };
+        // The hour skipped when summer time starts is the same moment as the next one.
+        if (at >= start && at !== times.at(-1)) times.push(at);
     }
-    return { unit, times };
 }
 
 /** A place in the plot, in pixels. */
