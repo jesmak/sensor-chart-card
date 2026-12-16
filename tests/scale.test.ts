@@ -117,6 +117,15 @@ describe("spread", () => {
 });
 
 describe("columnsOf", () => {
+    it("leaves out the last readings whose values don't fit, and never the first", () => {
+        const reading = { name: 80, value: 60 };
+        const five = [reading, reading, reading, reading, reading];
+        expect(columnsOf(five, 5 * 60 + 4 * 12, 12)).toHaveLength(5);
+        expect(columnsOf(five, 5 * 60 + 4 * 12 - 1, 12)).toHaveLength(4);
+        expect(columnsOf(five, 214, 12)).toEqual([63, 63, 63]);
+        expect(columnsOf(five, 40, 12)).toHaveLength(1);
+    });
+
     it("gives equal widths while every reading fits its share", () => {
         expect(
             columnsOf(

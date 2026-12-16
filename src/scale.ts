@@ -156,9 +156,12 @@ const MOST_SPARE = 20;
  * The widths of readings side by side, each a name over a value. They are equal while every reading fits an equal share,
  * so the readings start at even distances, but no wider than the widest reading and a little more. Otherwise each has the width it needs and
  * an even part of what is left over. Where even that is too much, names are
- * cut to equal shares, or only the longest names where a value needs more than its share. A value is never cut.
+ * cut to equal shares, or only the longest names where a value needs more than its share. A value is never cut. The last
+ * readings are left out, with no width, while the values alone don't fit.
  */
-export function columnsOf(readings: { name: number; value: number }[], room: number, gap: number): number[] {
+export function columnsOf(all: { name: number; value: number }[], room: number, gap: number): number[] {
+    let readings = all;
+    while (readings.length > 1 && readings.reduce((sum, { value }) => sum + value + gap, -gap) > room) readings = readings.slice(0, -1);
     const free = room - gap * (readings.length - 1);
     const share = Math.floor(free / readings.length);
     const needs = readings.map(({ name, value }) => Math.max(name, value));

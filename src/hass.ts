@@ -1,6 +1,6 @@
 /** The little of Home Assistant the card needs, so the unmaintained custom-card-helpers isn't a dependency. */
 
-export interface HassEntity {
+interface HassEntity {
     entity_id: string;
     state: string;
     attributes: Record<string, unknown>;
@@ -25,7 +25,7 @@ export interface HistoryRow {
 export interface HomeAssistant {
     states: Record<string, HassEntity | undefined>;
     language?: string;
-    locale?: { language?: string; time_format?: string };
+    locale?: { language?: string; time_format?: string; number_format?: string };
     themes?: { darkMode?: boolean };
     callWS<T>(message: Record<string, unknown>): Promise<T>;
     formatEntityName?(state: HassEntity, parts: unknown): string;

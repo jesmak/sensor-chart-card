@@ -2,7 +2,7 @@
  * A dashboard card that draws sensors as lines over time: their history or statistics or a list in an attribute, and
  * limits that can colour the line. How the values and the limits are shown is the layout: zones, values or names.
  */
-import { LitElement, css, html, nothing, svg } from "lit";
+import { LitElement, css, html, nothing, svg, unsafeCSS } from "lit";
 import type { CSSResultGroup, PropertyValues, TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
@@ -24,6 +24,8 @@ import {
     within,
 } from "./data";
 import type { Point } from "./data";
+import { formatNumber } from "./format";
+import type { NumberFormat } from "./format";
 import type { HistoryRow, HomeAssistant, StatisticRow } from "./hass";
 import { lookHeader, lookPlot, lookTip } from "./look";
 import { browserLanguage, translate } from "./localize/localize";
@@ -112,6 +114,8 @@ const COLORS_DARK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#9887ef"];
 /** The limits' colours in order, from the lowest, and the colour under them all. */
 const LIMIT_COLORS = ["#ffd23a", "#ff9233", "#f0525f", "#a874f5"];
 const BASE_COLOR = "var(--success-color, #43a047)";
+/** The colour of the reading and the icon, from the limit the reading is over. */
+const LEVEL_MIX = "color-mix(in srgb, var(--level) 75%, var(--primary-text-color))";
 
 /** A line with all that drawing it takes. */
 interface Line {
@@ -159,8 +163,9 @@ export class SensorChartCard extends LitElement {
     @state() private frameWidth = 0;
     @state() private tipWidth = 0;
     @state() private narrow = false;
-    /** The widths of the readings above the chart, as a grid's columns. */
+    /** The widths of the readings above the chart that fit, as a grid's columns, and how many they are. */
     @state() private columns = "";
+    @state() private readingsShown = Infinity;
     /** The time the pointer is at, moved to the nearest point. */
     @state() private hover?: number;
     /** The fetched rows as points, made once for each fetch, as raw history can have tens of thousands of rows. */
@@ -296,13 +301,34 @@ export class SensorChartCard extends LitElement {
         return this.config?.chart_height === undefined && this.chartRows === HALF_ROW;
     }
 
-    /** The card's height in pixels: its rows', or with a chart height in pixels what its parts add up to. */
+    /** The title set, as text, since YAML reads one like 2024 as a number. Undefined when none is set. */
+    private get givenTitle(): string | undefined {
+        const title = this.config?.title;
+        return title == null ? undefined : String(title).trim();
+    }
+
+    /** Whether there is a title, an icon or a reading to show. A title that isn't set has a name in its place. */
+    private get hasHeader(): boolean {
+        return this.givenTitle !== "" || !!this.config?.icon || !!this.mainEntity;
+    }
+
+    /** What the card's parts add up to around a chart height in pixels. */
+    private partsPx(chart: number, padding: number): number {
+        const under = this.hasValues ? VALUES_PX : this.hasSub ? SUB_PX : 0;
+        return padding + (this.hasHeader ? HEADER_PX : 0) + under + PLOT_GAP_PX + chart + AXIS_PX;
+    }
+
+    /** The card's rows in a sections view. They count the wide padding at every width, so the width never changes them. */
+    private get rowCount(): number {
+        const chart = this.config?.chart_height;
+        return chart === undefined ? Math.floor(this.chartRows + 2) : Math.ceil((this.partsPx(chart, PADDING_PX.wide) + 8) / 64);
+    }
+
+    /** The card's height in pixels: its rows', or outside a sections view with a chart height in pixels what its parts add up to. */
     private get heightPx(): number {
         const chart = this.config?.chart_height;
-        if (chart === undefined) return Math.floor(this.chartRows + 2) * 64 - 8;
-        const under = this.hasValues ? VALUES_PX : this.hasSub ? SUB_PX : 0;
-        const content = (this.narrow ? PADDING_PX.narrow : PADDING_PX.wide) + HEADER_PX + under + PLOT_GAP_PX + chart + AXIS_PX;
-        return this.layout === "grid" ? Math.ceil((content + 8) / 64) * 64 - 8 : content;
+        if (chart === undefined || this.layout === "grid") return this.rowCount * 64 - 8;
+        return this.partsPx(chart, this.narrow ? PADDING_PX.narrow : PADDING_PX.wide);
     }
 
     /** The card's height in 50 px units, as Home Assistant counts it, a pixel less so its own rounding takes no row more. */
@@ -311,9 +337,10 @@ export class SensorChartCard extends LitElement {
     }
 
     public getGridOptions(): Record<string, unknown> {
-        const rows = Math.ceil((this.heightPx + 8) / 64);
+        const rows = this.rowCount;
         // Four or more readings side by side need a section's whole width.
-        const least = this.hasValues && this.measured.length > 3 ? 12 : 9;
+        const measured = this.entities.filter((entity) => !entity.attribute).length;
+        const least = this.hasValues && (measured || this.entities.length) > 3 ? 12 : 9;
         return { columns: 12, min_columns: least, rows, min_rows: rows, max_rows: rows };
     }
 
@@ -339,7 +366,8 @@ export class SensorChartCard extends LitElement {
     protected shouldUpdate(changed: PropertyValues): boolean {
         if (changed.size > 1 || !changed.has("hass")) return true;
         const old = changed.get("hass") as HomeAssistant | undefined;
-        if (!old || !this.hass || old.language !== this.hass.language || old.themes !== this.hass.themes) return true;
+        if (!old || !this.hass || old.language !== this.hass.language || old.locale !== this.hass.locale || old.themes !== this.hass.themes)
+            return true;
         return this.entities.some(({ entity }) => old.states[entity] !== this.hass!.states[entity]);
     }
 
@@ -426,7 +454,11 @@ export class SensorChartCard extends LitElement {
         const legend = plot.querySelector<HTMLElement>(".look-legend");
         this.legendHeight = legend?.offsetHeight ?? 0;
         if (legend) {
-            const items = [...legend.children].map((item) => (item as HTMLElement).offsetWidth + 1);
+            // Each as wide as with its whole name, as a name already cut would only let the legend grow a pixel at a time.
+            const items = [...legend.children].map((item) => {
+                const name = item.querySelector<HTMLElement>(".cut")!;
+                return (item as HTMLElement).offsetWidth - name.offsetWidth + name.querySelector("span")!.offsetWidth + 1;
+            });
             this.legendWidth = wrappedWidth(items, LEGEND_GAP_PX, plot.clientWidth - 16 - LEGEND_PADDING_PX) + LEGEND_PADDING_PX;
         }
         const ends = [...card.querySelectorAll<HTMLElement>(".end-name b span")].map((value) => value.offsetWidth + 1);
@@ -436,6 +468,11 @@ export class SensorChartCard extends LitElement {
         const content = NAMES_START_PX + MARK_PX + Math.max(0, ...names) + NAME_GAP_PX + this.endWidth;
         this.namesWidth = Math.min(content, Math.floor(frame * NAMES_SHARE));
         this.frameWidth = frame;
+        // A name cut inside the plot has its whole text as its tooltip. A whole one has none, as the popup would be under it.
+        for (const name of plot.querySelectorAll<HTMLElement>(".cut")) {
+            const whole = name.scrollWidth > name.clientWidth ? name.textContent!.trim() : "";
+            if (name.title !== whole) name.title = whole;
+        }
         this.tipWidth = card.querySelector<HTMLElement>(".look-tip")?.offsetWidth ?? this.tipWidth;
         const values = card.querySelector<HTMLElement>(".readings");
         if (!values) return;
@@ -444,9 +481,9 @@ export class SensorChartCard extends LitElement {
             name: reading.querySelector<HTMLElement>(".name span")!.offsetWidth + 1,
             value: reading.querySelector<HTMLElement>(".value")!.offsetWidth + 1,
         }));
-        this.columns = columnsOf(widths, values.clientWidth, VALUES_GAP_PX)
-            .map((width) => `${width}px`)
-            .join(" ");
+        const columns = columnsOf(widths, values.clientWidth, VALUES_GAP_PX);
+        this.columns = columns.map((width) => `${width}px`).join(" ");
+        this.readingsShown = columns.length;
     }
 
     /** The start and the end of the time drawn. Days are drawn whole. */
@@ -557,10 +594,15 @@ export class SensorChartCard extends LitElement {
         return html`<ha-card class="${this.narrow ? "narrow" : ""}" style="height: ${this.heightPx}px"
             ><div class="content">
                 ${this.header(lines)} ${this.hasSub ? html`<div class="look-sub sub">${this.sub(lines, scale)}</div>` : nothing}
-                ${this.hasValues ? html`<div class="readings" style="grid-template-columns: ${this.columns || "none"}">${this.valued(lines).map((line) => this.readingOf(line, scale))}</div>` : nothing}
+                ${this.hasValues ? html`<div class="readings" style="grid-template-columns: ${this.columns || "none"}">${this.valued(lines).map((line, index) => this.readingOf(line, scale, index < this.readingsShown))}</div>` : nothing}
                 <div class="frame" style=${chart === undefined ? nothing : `flex: 0 0 ${chart}px`}>
                     <div
                         class="look-plot"
+                        tabindex="0"
+                        role="group"
+                        aria-label=${this.spoken(lines, scale)}
+                        @keydown=${(event: KeyboardEvent) => this.step(event, lines)}
+                        @blur=${() => (this.hover = undefined)}
                         @pointermove=${(event: PointerEvent) => this.point(event, lines)}
                         @pointerdown=${(event: PointerEvent) => this.point(event, lines)}
                         @pointerleave=${(event: PointerEvent) => event.pointerType === "mouse" && (this.hover = undefined)}
@@ -578,15 +620,16 @@ export class SensorChartCard extends LitElement {
 
     /** The icon, the title and the one sensor's reading. With nothing to hold, the row is left out and the chart has its room. */
     private header(lines: Line[]): TemplateResult | typeof nothing {
-        const { icon, title: given } = this.config!;
+        if (!this.hasHeader) return nothing;
+        const { icon } = this.config!;
         const main = this.mainEntity;
-        const title = (
-            given ?? (main ? (lines.find((line) => line.config === main)?.name ?? "") : this.text("common.default_title"))
-        ).trim();
-        if (!title && !icon && !main) return nothing;
+        const title =
+            this.givenTitle ?? (main ? (lines.find((line) => line.config === main)?.name ?? "") : this.text("common.default_title"));
         const value = main ? (lines.find((line) => line.config === main)?.value ?? null) : null;
         const level = value !== null && this.config!.color_by_limits ? `--level: ${this.limitColor(levelOf(value, this.limits))}` : "";
-        return html`<div class="look-header">
+        // Mixed with the text's own colour as the reading is, as a yellow icon can't be told from a light card.
+        const state = level ? `${level}; --look-state: ${LEVEL_MIX}` : nothing;
+        return html`<div class="look-header" style=${state}>
             ${icon ? html`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : nothing}
             <span class="look-title" title=${title}>${title}</span>
             ${
@@ -638,8 +681,8 @@ export class SensorChartCard extends LitElement {
         return html`${dot}<span title=${said}>${said}</span>`;
     }
 
-    /** A sensor's name over its reading, which has a dot in the line's colour before it. */
-    private readingOf(line: Line, scale: Scale): TemplateResult {
+    /** A sensor's name over its reading, which has a dot in the line's colour before it. One left out is still measured. */
+    private readingOf(line: Line, scale: Scale, shown: boolean): TemplateResult {
         return this.tappable(
             line.config.entity,
             html`<span class="name" title=${line.name}><span>${line.name}</span></span>
@@ -647,7 +690,7 @@ export class SensorChartCard extends LitElement {
                     ><i class="dot" style="background: ${line.color}"></i
                     >${this.number(line.value, scale)}${this.unit ? html`<small>${this.unit}</small>` : nothing}</span
                 >`,
-            "reading",
+            shown ? "reading" : "reading left-out",
         );
     }
 
@@ -665,8 +708,10 @@ export class SensorChartCard extends LitElement {
 
     /** The plot's text while there is nothing to draw. */
     private message(): TemplateResult {
-        const loading = this.rowsFor !== this.fetchKey && !this.failed && this.measured.length;
-        return html`<span class="message">${this.text(loading ? "common.loading" : "common.no_data")}</span>`;
+        const missing = this.entities.length > 0 && this.entities.every(({ entity }) => !this.hass!.states[entity]);
+        const loading = this.rowsFor !== this.fetchKey && this.measured.length;
+        const key = missing ? "no_entity" : this.failed ? "fetch_failed" : loading ? "loading" : "no_data";
+        return html`<span class="message">${this.text(`common.${key}`)}</span>`;
     }
 
     /** Everything inside the plot: the zones or the limits, the grid, the lines, and the plates over them. */
@@ -725,14 +770,15 @@ export class SensorChartCard extends LitElement {
             </svg>
             ${this.scalePlates(scale, grid, inView, y, floor, top, zoned?.side === "left" ? zoned.tops : [])} ${zoned?.plates}
             ${this.layoutName === "names" ? nothing : this.beyond(scale, limits, legend, floor, y, drawn)}
-            ${legend ? html`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : nothing}>${this.valued(lines).map((line) => this.legendItem(line, scale))}</div>` : nothing}`;
+            ${legend ? html`<div class="look-plate look-legend" style=${this.legendWidth ? `width: ${this.legendWidth}px` : nothing}>${this.valued(lines).map((line, index, all) => this.legendItem(line, scale, index === all.length - 1))}</div>` : nothing}`;
     }
 
-    private legendItem(line: Line, scale: Scale): TemplateResult {
+    /** A line's name and value. The last one has the unit, which is everyone's. */
+    private legendItem(line: Line, scale: Scale, last: boolean): TemplateResult {
         return this.tappable(
             line.config.entity,
-            html`<i class="dot" style="background: ${line.color}"></i><span class="cut">${line.name}</span
-                ><b>${this.number(line.value, scale)}</b>`,
+            html`<i class="dot" style="background: ${line.color}"></i><span class="cut"><span>${line.name}</span></span
+                ><b>${this.number(line.value, scale)}${last && this.unit ? ` ${this.unit}` : ""}</b>`,
             "item",
         );
     }
@@ -773,7 +819,7 @@ export class SensorChartCard extends LitElement {
     ): "left" | "right" {
         const crossed = (side: "left" | "right") =>
             plates.reduce((sum, { text, top }) => {
-                const width = LIMIT_PLATE_PX + text.length * CHARACTER_PX;
+                const width = Math.min(LIMIT_PLATE_PX + text.length * CHARACTER_PX, this.plotWidth - 6);
                 const left = side === "left" ? 3 : this.plotWidth - 3 - width;
                 return sum + drawn.filter((line) => crosses(line, { left, right: left + width, top, bottom: top + PLATE_PX })).length;
             }, 0);
@@ -781,7 +827,7 @@ export class SensorChartCard extends LitElement {
         return crossed(other) < crossed(usual) ? other : usual;
     }
 
-    /** Each zone's number and name over its lower edge, the lower zone's first where two don't fit, with where they went. */
+    /** Each zone's name and number over its lower edge, the lower zone's first where two don't fit, with where they went. */
     private zonePlates(
         inView: (LimitConfig & { level: number })[],
         y: (value: number) => number,
@@ -794,19 +840,27 @@ export class SensorChartCard extends LitElement {
             const top = Math.max(roof, y(value) - PLATE_PX);
             if (last - top < PLATE_PX || top + PLATE_PX > height) return [];
             last = top;
-            return [{ level, top, text: `${this.limitNumber(value)} ${name || this.unit}` }];
+            const number = `${this.limitNumber(value)}${!name && this.unit ? ` ${this.unit}` : ""}`;
+            return [{ level, top, name, number, text: `${name ?? ""} ${number}` }];
         });
         const side = this.freerSide("left", placed, drawn);
         return {
             side,
             tops: placed.map(({ top }) => top),
-            plates: placed.map(({ level, top, text }) => this.limitPlate(level, text, `${side}: 3px; top: ${top}px`)),
+            plates: placed.map(({ level, top, name, number }) =>
+                this.limitPlate(this.limitDot(level), name, number, `${side}: 3px; top: ${top}px`),
+            ),
         };
     }
 
-    private limitPlate(level: number, text: string, style: string): TemplateResult {
+    private limitDot(level: number): TemplateResult {
+        return html`<i class="dot" style="background: ${this.limitColor(level)}"></i>`;
+    }
+
+    /** A limit's name and number. A name too long for the plot is cut, the number never. */
+    private limitPlate(mark: TemplateResult, name: string | undefined, number: string, style: string): TemplateResult {
         return html`<span class="look-plate limit-plate" style=${style}
-            ><i class="dot" style="background: ${this.limitColor(level)}"></i>${text}</span
+            >${mark} ${name ? html`<span class="cut">${name}</span> ` : nothing}<span class="whole">${number}</span></span
         >`;
     }
 
@@ -840,7 +894,7 @@ export class SensorChartCard extends LitElement {
             const top = Math.min(height - PLATE_PX, Math.max(1, y(value) - PLATE_PX / 2));
             if (last - top < PLATE_PX) return [];
             last = top;
-            return [this.limitPlate(level, this.limitNumber(value), `right: 3px; top: ${top}px`)];
+            return [this.limitPlate(this.limitDot(level), undefined, this.limitNumber(value), `right: 3px; top: ${top}px`)];
         });
         return [
             ...placed.map(
@@ -868,13 +922,13 @@ export class SensorChartCard extends LitElement {
         // A legend has the top's right corner, so the limit goes under it.
         const top = above ? (legend ? this.legendHeight + 6 : 3) : floor - 3 - PLATE_PX;
         if (top < 0 || top + PLATE_PX > floor) return nothing;
-        const text = `${limit.name ? `${limit.name} ` : ""}${this.limitNumber(limit.value)}`;
+        const number = this.limitNumber(limit.value);
+        const text = `${limit.name ? `${limit.name} ` : ""}${number}`;
         // The scale's numbers are at the left.
         const taken = scale.ticks.some((tick) => Math.abs(y(tick) + 2 - top) < PLATE_PX);
         const side = taken ? "right" : this.freerSide("right", [{ text, top }], drawn);
-        return html`<span class="look-plate limit-plate" style="${side}: 3px; top: ${top}px">
-            <i class="beyond ${above ? "" : "below"}" style="--line: ${this.limitColor(limits.indexOf(limit))}"></i>${text}
-        </span>`;
+        const mark = html`<i class="beyond ${above ? "" : "below"}" style="--line: ${this.limitColor(limits.indexOf(limit))}"></i>`;
+        return this.limitPlate(mark, limit.name, number, `${side}: 3px; top: ${top}px`);
     }
 
     /** The names and values at the plot's right, each at its line's end or its limit's height where there is room. */
@@ -968,6 +1022,33 @@ export class SensorChartCard extends LitElement {
         const measured = all.filter(({ line }) => !line.config.attribute);
         const found = (measured.length ? measured : all).map(({ point }) => point[0]);
         this.hover = found.length ? found.reduce((best, at) => (Math.abs(at - time) < Math.abs(best - time) ? at : best)) : undefined;
+    }
+
+    /** The arrow keys go from point to point, starting from the latest, and Home and End to the first and the last. */
+    private step(event: KeyboardEvent, lines: Line[]): void {
+        // The legend's names inside the plot have keys of their own.
+        if (event.target !== event.currentTarget || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const measured = lines.filter((line) => !line.config.attribute && line.points.length);
+        const [start, end] = this.span;
+        const times = (measured.length ? measured : lines)
+            .flatMap(({ points }) => points.filter(([time, value]) => value !== null && time >= start && time <= end).map(([time]) => time))
+            .sort((a, b) => a - b);
+        if (!times.length) return;
+        event.preventDefault();
+        const now = this.hover;
+        const earlier = () => times.filter((time) => time < now!).at(-1) ?? times[0];
+        const later = () => times.find((time) => time > now!) ?? times.at(-1);
+        if (event.key === "Home") this.hover = times[0];
+        else if (event.key === "End" || now === undefined) this.hover = times.at(-1);
+        else this.hover = event.key === "ArrowLeft" ? earlier() : later();
+    }
+
+    /** The chart in words: its lines, or while a point is chosen its time and the values there. */
+    private spoken(lines: Line[], scale: Scale): string {
+        if (this.hover === undefined) return lines.map(({ name }) => name).join(", ");
+        const unit = this.unit ? ` ${this.unit}` : "";
+        const values = this.at(this.hover, lines).map(({ line, point }) => `${line.name} ${this.number(point[1], scale)}${unit}`);
+        return [this.time(this.hover, this.period === "day" ? "day" : "full"), ...values].join(", ");
     }
 
     /** The popup beside the pointer's line, on the side with more room: the time, and every line's value then. */
@@ -1069,6 +1150,10 @@ export class SensorChartCard extends LitElement {
         return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
     }
 
+    private get numberFormat(): NumberFormat {
+        return { language: this.language, number_format: this.hass?.locale?.number_format };
+    }
+
     private text(key: string): string {
         return translate(this.language, key);
     }
@@ -1087,18 +1172,18 @@ export class SensorChartCard extends LitElement {
         const fitting = !scale && Number.isInteger(value) ? 0 : range >= 100 ? 0 : range >= 5 ? 1 : range >= 0.5 ? 2 : 3;
         const digits = this.config?.decimals ?? (Math.abs(value) < 10 ? Math.max(1, fitting) : fitting);
         const least = this.config?.decimals ?? (allDecimals ? digits : 0);
-        return value.toLocaleString(this.language, { minimumFractionDigits: least, maximumFractionDigits: digits });
+        return formatNumber(this.numberFormat, value, least, digits);
     }
 
     /** A limit's number, with the decimals it was given. */
     private limitNumber(value: number): string {
-        return value.toLocaleString(this.language, { maximumFractionDigits: 6 });
+        return formatNumber(this.numberFormat, value, 0, 6);
     }
 
     /** A number on the scale, all of them with as many decimals as the one that needs the most. */
     private tick(value: number, scale: Scale): string {
         const digits = Math.max(...scale.ticks.map((tick) => String(tick).split(".")[1]?.length ?? 0));
-        return value.toLocaleString(this.language, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+        return formatNumber(this.numberFormat, value, digits, digits);
     }
 
     private time(at: number, format: "clock" | "weekday" | "date" | "month" | "day" | "full" | "short"): string {
@@ -1200,7 +1285,7 @@ export class SensorChartCard extends LitElement {
 
                 /* Mixed with the text's own colour, as a yellow can't be read on a light card. */
                 .main.leveled span {
-                    color: color-mix(in srgb, var(--level) 75%, var(--primary-text-color));
+                    color: ${unsafeCSS(LEVEL_MIX)};
                 }
 
                 .sub {
@@ -1250,6 +1335,7 @@ export class SensorChartCard extends LitElement {
                 }
 
                 .readings {
+                    position: relative;
                     flex: none;
                     display: grid;
                     grid-auto-flow: column;
@@ -1273,6 +1359,12 @@ export class SensorChartCard extends LitElement {
                     font-size: 12px;
                     line-height: 16px;
                     color: var(--secondary-text-color);
+                }
+
+                /* Takes no room, and can still be measured for when the card is wider. */
+                .reading.left-out {
+                    position: absolute;
+                    visibility: hidden;
                 }
 
                 /* As wide as its text, so the card can measure it. */
@@ -1308,6 +1400,12 @@ export class SensorChartCard extends LitElement {
                     flex: 1;
                     min-width: 0;
                     touch-action: pan-y;
+                    outline: none;
+                }
+
+                .look-plot:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: 1px;
                 }
 
                 svg {
@@ -1375,11 +1473,19 @@ export class SensorChartCard extends LitElement {
                     stroke-opacity: 0.6;
                 }
 
+                /* Takes the pointer for a cut name's tooltip. The plot still gets its moves, as the plate is inside it. */
                 .limit-plate {
                     display: flex;
                     align-items: center;
                     gap: 4px;
+                    box-sizing: border-box;
+                    max-width: calc(100% - 6px);
+                    pointer-events: auto;
                     color: var(--primary-text-color);
+                }
+
+                .limit-plate .whole {
+                    flex: none;
                 }
 
                 .beyond {

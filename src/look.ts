@@ -88,7 +88,7 @@ export const lookScroll = /* @__PURE__ */ (() => css`
         overflow-y: auto;
         scrollbar-gutter: stable;
         scrollbar-color: auto;
-        --look-before-bar: max(6px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+        --look-before-bar: max(4px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
         margin-inline-end: calc(-1 * (var(--look-before-bar) + var(--look-bar, 0px)));
         padding-inline-end: var(--look-before-bar);
     }

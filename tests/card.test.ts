@@ -62,6 +62,24 @@ describe("the card's height", () => {
         kiosk.layout = "grid";
         expect(kiosk.getGridOptions()).toMatchObject({ rows: 4 });
     });
+
+    it("has the same rows at every width, though a narrow card's padding is smaller", () => {
+        // 162 px needs a fifth row with the wide padding, and would fit in four with the narrow one.
+        const kiosk = card({ type, entities, chart_height: 162 });
+        for (const layout of [undefined, "grid"]) {
+            for (const narrow of [false, true]) {
+                Object.assign(kiosk, { layout, narrow });
+                expect(kiosk.getGridOptions()).toMatchObject({ rows: 5 });
+            }
+        }
+    });
+
+    it("needs a section's whole width for four readings, whether or not they are of as many sensors", () => {
+        const least = (lines: object[]) => card({ type, layout: "values", entities: lines }).getGridOptions().min_columns;
+        const two = [...entities, { entity: "sensor.pollen" }];
+        expect(least([...two, { entity: "sensor.dust", statistic: "max" }])).toBe(9);
+        expect(least([...two, ...two.map((line) => ({ ...line, statistic: "max" }))])).toBe(12);
+    });
 });
 
 describe("fetching", () => {
@@ -114,10 +132,12 @@ describe("fetching", () => {
         expect(element.shadowRoot!.querySelector(".main")!.textContent).toContain("4");
     });
 
-    it("says there is no data when the recorder fails, rather than loading forever", async () => {
+    it("says what is wrong, rather than loading forever or claiming that there is no data", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        const element = await shown({}, vi.fn().mockRejectedValue(new Error("starting")));
-        expect(element.shadowRoot!.textContent).toContain("No data");
+        const message = (element: SensorChartCard) => element.shadowRoot!.querySelector(".message")!.textContent;
+        expect(message(await shown({}, vi.fn().mockRejectedValue(new Error("starting"))))).toContain("Couldn't get the data");
+        expect(message(await shown({}, async () => ({})))).toBe("No data from this time");
+        expect(message(await shown({ entities: [{ entity: "sensor.gone" }] }, async () => ({})))).toBe("Entity not found");
     });
 });
 
@@ -129,7 +149,11 @@ describe("fetching again", () => {
 
     const shown = async (config: object, callWS: unknown) => {
         element = card({ type, entities, ...config });
-        element.hass = { states: {}, language: "en", callWS } as unknown as HomeAssistant;
+        element.hass = {
+            states: { "sensor.dust": { state: "4", attributes: {} } },
+            language: "en",
+            callWS,
+        } as unknown as HomeAssistant;
         document.body.append(element);
         await vi.advanceTimersByTimeAsync(10);
     };
@@ -161,7 +185,7 @@ describe("fetching again", () => {
     it("is a minute after a failure, and the failure goes away", async () => {
         const callWS = vi.fn<() => Promise<unknown>>(working).mockImplementationOnce(failing);
         await shown({}, callWS);
-        expect(element.shadowRoot!.textContent).toContain("No data");
+        expect(element.shadowRoot!.textContent).toContain("Couldn't get the data");
         await minutes(1);
         expect(callWS).toHaveBeenCalledTimes(2);
         expect((element as unknown as { failed: boolean }).failed).toBe(false);
@@ -197,6 +221,105 @@ describe("the popup", () => {
         const reserved = [...element.shadowRoot!.querySelectorAll(".widest div b")].map((value) => value.textContent);
         expect(reserved).toEqual(["6.0 ms", "12.0 ms", "9,158.0 ms · High", "-3.0 ms", "40.0 ms · High"]);
         element.remove();
+    });
+});
+
+describe("the keyboard", () => {
+    it("goes from point to point, starting from the latest, and stops at the ends", async () => {
+        const now = Date.now();
+        const callWS = async () => ({ "sensor.dust": [5, 6, 7].map((mean, i) => ({ start: now - (3 - i) * 300_000, mean })) });
+        const element = card({ type, entities, unit: "µg" });
+        element.hass = { states: { "sensor.dust": { state: "7", attributes: {} } }, language: "en", callWS } as unknown as HomeAssistant;
+        document.body.append(element);
+        await element.updateComplete;
+        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        const plot = element.shadowRoot!.querySelector(".look-plot")!;
+        const press = async (key: string) => {
+            plot.dispatchEvent(new KeyboardEvent("keydown", { key }));
+            await element.updateComplete;
+            return plot.getAttribute("aria-label")!.match(/(\S+) µg$/)![1];
+        };
+        expect(await press("ArrowLeft")).toBe("7");
+        expect(await press("ArrowLeft")).toBe("6");
+        expect(await press("Home")).toBe("5");
+        expect(await press("ArrowLeft")).toBe("5");
+        expect(await press("ArrowRight")).toBe("6");
+        expect(await press("End")).toBe("7");
+        plot.dispatchEvent(new FocusEvent("blur"));
+        await element.updateComplete;
+        expect(element.shadowRoot!.querySelector(".look-tip")).toBeNull();
+    });
+});
+
+describe("the title", () => {
+    const header = async (config: object) => {
+        const element = card({ type, entities, ...config });
+        element.hass = { states: {}, language: "en", callWS: async () => ({}) } as unknown as HomeAssistant;
+        document.body.append(element);
+        await element.updateComplete;
+        const title = element.shadowRoot!.querySelector(".look-title")?.textContent;
+        return { title, rows: element.getGridOptions().rows };
+    };
+    const two = [...entities, { entity: "sensor.pollen" }];
+
+    it("is the sensor's name unless one is set, a number included, and none when it is empty", async () => {
+        expect((await header({})).title).toBe("sensor.dust");
+        expect((await header({ entities: two })).title).toBe("Sensors");
+        expect((await header({ title: "Air" })).title).toBe("Air");
+        expect((await header({ title: 2024 })).title).toBe("2024");
+        for (const title of ["", " "]) expect((await header({ title })).title).toBe("");
+    });
+
+    it("takes its row with it when there is nothing else in it, and the card is that much lower", async () => {
+        const none = { entities: two, title: " ", chart_height: 162 };
+        expect(await header(none)).toEqual({ title: undefined, rows: 4 });
+        expect(await header({ ...none, icon: "mdi:blur" })).toEqual({ title: "", rows: 5 });
+    });
+});
+
+describe("the legend", () => {
+    it("has the unit on its last value only, and follows a changed number format", async () => {
+        const element = card({ type, entities: [...entities, { entity: "sensor.pollen" }], unit: "µg", decimals: 1 });
+        const state = (value: string) => ({ state: value, attributes: {} });
+        const hass = {
+            states: { "sensor.dust": state("4"), "sensor.pollen": state("6") },
+            language: "en",
+            locale: { language: "en", number_format: "language" },
+            callWS: async () => {
+                const rows = [{ start: Date.now() - 600_000, mean: 5 }];
+                return { "sensor.dust": rows, "sensor.pollen": rows };
+            },
+        };
+        element.hass = hass as unknown as HomeAssistant;
+        document.body.append(element);
+        await element.updateComplete;
+        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        Object.assign(element, { plotWidth: 400, plotHeight: 100 });
+        await element.updateComplete;
+        const values = () => [...element.shadowRoot!.querySelectorAll(".look-legend b")].map((value) => value.textContent);
+        expect(values()).toEqual(["4.0", "6.0 µg"]);
+        element.hass = { ...hass, locale: { language: "en", number_format: "decimal_comma" } } as unknown as HomeAssistant;
+        await element.updateComplete;
+        expect(values()).toEqual(["4,0", "6,0 µg"]);
+    });
+});
+
+describe("the icon", () => {
+    it("is in the colour of the limit the reading is over, when the limits colour the line", async () => {
+        const color = async (config: object) => {
+            const limits = [{ value: 3, color: "#123456" }];
+            const element = card({ type, entities, icon: "mdi:blur", limits, ...config });
+            element.hass = {
+                states: { "sensor.dust": { state: "4", attributes: {} } },
+                language: "en",
+                callWS: async () => ({}),
+            } as unknown as HomeAssistant;
+            document.body.append(element);
+            await element.updateComplete;
+            return element.shadowRoot!.querySelector(".look-header")!.getAttribute("style") ?? "";
+        };
+        expect(await color({ color_by_limits: true })).toMatch(/--level: #123456; --look-state: /);
+        expect(await color({})).toBe("");
     });
 });
 
@@ -350,7 +473,7 @@ describe("a line from an attribute", () => {
         expect(pointed(now + 20 * HOUR)).toBeCloseTo(now + 20 * HOUR, -3);
     });
 
-    it("has its value in the legend only when nothing measured is drawn", async () => {
+    it("has its value above the chart only when nothing measured is drawn", async () => {
         const named = async (...lines: object[]) => {
             const element = card({ type, layout: "values", entities: lines });
             element.hass = {
@@ -420,10 +543,10 @@ describe("the zones", () => {
     };
 
     it("keep the scale's numbers, except one their own plate would cover", async () => {
-        expect(await plates(25)).toEqual(["10", "20 µg", "25 High"]);
+        expect(await plates(25)).toEqual(["10", "20 µg", "High 25"]);
     });
 
     it("leave out the number of a grid line that gives way to their edge", async () => {
-        expect(await plates(20)).toEqual(["10 µg", "20 High"]);
+        expect(await plates(20)).toEqual(["10 µg", "High 20"]);
     });
 });

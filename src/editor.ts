@@ -6,7 +6,7 @@ import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
-import { numberKeys } from "./data";
+import { numberKeys, periodFor } from "./data";
 import {
     Typing,
     dropdown,
@@ -39,8 +39,11 @@ function topSchema(text: Text): unknown[] {
     return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
 }
 
-/** A line's settings. How far a list is drawn is asked only with an attribute, and the value to draw only when the list has several. */
-function entitySchema({ attribute }: EntityConfig, values: string[], text: Text): unknown[] {
+/**
+ * A line's settings. How far a list is drawn is asked only with an attribute, the value to draw only when the list has
+ * several, and a period's value only when the data isn't every reading.
+ */
+export function entitySchema({ attribute }: EntityConfig, values: string[], raw: boolean, text: Text): unknown[] {
     return [
         { name: "entity", required: true, selector: { entity: { filter: { domain: DOMAINS } } } },
         { name: "name", selector: { text: {} } },
@@ -55,7 +58,9 @@ function entitySchema({ attribute }: EntityConfig, values: string[], text: Text)
                   { name: "hours_back", selector: number({ min: 0, unit_of_measurement: "h" }) },
                   { name: "hours_ahead", selector: number({ min: 0, unit_of_measurement: "h" }) },
               ]
-            : [dropdown("statistic", STATISTICS, text)]),
+            : raw
+              ? []
+              : [dropdown("statistic", STATISTICS, text)]),
         { name: "dashed", selector: { boolean: {} } },
         { name: "faint", selector: { boolean: {} } },
     ];
@@ -100,13 +105,13 @@ function chartSchema(config: SensorChartCardConfig, text: Text): unknown[] {
     ];
 }
 
-/** What only matters once there are limits, then the interactions. */
-function limitsSchema(config: SensorChartCardConfig): unknown[] {
+/** What only matters once there are limits, the name only when they colour the line, then the interactions. */
+export function limitsSchema(config: SensorChartCardConfig): unknown[] {
     return [
         ...(config.limits?.length
             ? [
                   { name: "color_by_limits", selector: { boolean: {} } },
-                  { name: "base_name", selector: { text: {} } },
+                  ...(config.color_by_limits ? [{ name: "base_name", selector: { text: {} } }] : []),
                   { name: "base_color", selector: { ui_color: {} } },
               ]
             : []),
@@ -204,6 +209,7 @@ export class SensorChartCardEditor extends LitElement {
     private entityList(): TemplateResult {
         const entities = this.config.entities;
         const text = (key: string) => this.text(key);
+        const raw = periodFor(this.config.hours_to_show ?? Number(DEFAULTS.hours_to_show), this.config.period) === "raw";
         const row = (entity: EntityConfig, index: number): ItemRow => {
             const open = this.open === index;
             const values = listValues(entity, this.hass!);
@@ -226,7 +232,7 @@ export class SensorChartCardEditor extends LitElement {
                     html`<ha-form
                         .hass=${this.hass}
                         .data=${lineData(entity, values)}
-                        .schema=${entitySchema(entity, values, text)}
+                        .schema=${entitySchema(entity, values, raw, text)}
                         .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
                         .computeHelper=${(entry: SchemaEntry) => helperOf(text, entry.name)}
                         @value-changed=${(event: CustomEvent<{ value: Record<string, unknown> }>) => {
