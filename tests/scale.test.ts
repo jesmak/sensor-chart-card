@@ -104,6 +104,23 @@ describe("timeTicks", () => {
         expect(times).toHaveLength(5);
         for (const at of times) expect(new Date(at).getHours()).toBe(0);
     });
+
+    it("gives the same hours on both sides of a lost and a repeated hour", () => {
+        for (const day of ["2026-03-29", "2026-10-25"]) {
+            const { times } = timeTicks(time(`${day}T00:00:00`), time(`${day}T23:00:00`), 8);
+            expect(times.map((at) => new Date(at).getHours())).toEqual([0, day === "2026-03-29" ? 4 : 3, 6, 9, 12, 15, 18, 21]);
+        }
+        const { times } = timeTicks(time("2026-03-29T00:00:00"), time("2026-03-29T06:00:00"), 8);
+        expect(times.map((at) => new Date(at).getHours())).toEqual([0, 1, 2, 4, 5, 6]);
+    });
+
+    it("counts midnights and months in the zone given", () => {
+        const start = Date.parse("2026-10-20T12:00:00Z");
+        const days = timeTicks(start, start + 4 * 86_400_000, 6, "America/New_York").times;
+        expect(days.map((at) => new Date(at).toISOString())).toEqual(["21", "22", "23", "24"].map((day) => `2026-10-${day}T04:00:00.000Z`));
+        const months = timeTicks(start, start + 120 * 86_400_000, 4, "Asia/Kolkata").times;
+        expect(months.map((at) => new Date(at).toISOString())).toContain("2026-10-31T18:30:00.000Z");
+    });
 });
 
 describe("spread", () => {

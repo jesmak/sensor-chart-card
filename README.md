@@ -140,7 +140,8 @@ Pointing at the chart, or tapping it on a touch screen, shows the time and every
 the arrow keys go from point to point, and Home and End to the first and the last. A value beyond a hard minimum or
 maximum is shown as it was, although the line is cut.
 
-Numbers are written as the number format in your Home Assistant profile has them.
+Numbers and times follow the number format, the time format and the time zone in your Home Assistant profile. A chart of
+daily values is always in Home Assistant's own time zone, as its statistics are of that zone's days.
 
 ### Layouts
 
@@ -316,6 +317,7 @@ the file the Marketplace installs and is committed to the repository.
 | `src/data.ts`              | History, statistics and attributes' lists as points                       |
 | `src/scale.ts`             | The scale, the limits, the times under the chart and the widths of values |
 | `src/format.ts`            | Numbers in the user's number format                                       |
+| `src/time.ts`              | Days, months and clock times in a time zone                               |
 | `src/actions.ts`           | Tap, hold and double tap                                                  |
 | `src/look.ts`              | Parts of the look shared with the author's other cards                    |
 | `src/editor-parts.ts`      | Parts of the editor shared with the author's other cards                  |

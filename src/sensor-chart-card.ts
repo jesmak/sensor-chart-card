@@ -30,6 +30,7 @@ import type { HistoryRow, HomeAssistant, StatisticRow } from "./hass";
 import { lookHeader, lookPlot, lookTip } from "./look";
 import { browserLanguage, translate } from "./localize/localize";
 import { columnsOf, crosses, inScale, levelOf, limitBeyond, scaleOf, sortedLimits, spread, timeTicks, wrappedWidth } from "./scale";
+import { dayStart, formatTime, moment } from "./time";
 import type { Scale } from "./scale";
 import { LAYOUTS, PERIODS, STATISTICS } from "./types";
 import type { EntityConfig, Layout, LimitConfig, Period, SensorChartCardConfig } from "./types";
@@ -135,7 +136,7 @@ function cssColor(color: string): string {
 }
 
 /** A time of two digits throughout on each weekday, as wide as any the popup shows. */
-const WIDEST_TIMES = [22, 23, 24, 25, 26, 27, 28].map((day) => new Date(2026, 11, day, 22, 58).getTime());
+const WIDEST_TIMES = [22, 23, 24, 25, 26, 27, 28].map((day) => ({ year: 2026, month: 12, day, hour: 22, minute: 58 }));
 
 const isNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value);
 
@@ -491,7 +492,7 @@ export class SensorChartCard extends LitElement {
         const ahead = this.now + this.hoursAhead * HOUR;
         const start = this.now - this.hours * HOUR;
         if (this.period !== "day") return [start, ahead];
-        return [new Date(start).setHours(0, 0, 0, 0), Math.max(ahead, new Date(this.now).setHours(24, 0, 0, 0))];
+        return [dayStart(start, this.zone), Math.max(ahead, dayStart(this.now, this.zone, 1))];
     }
 
     private lines(): Line[] {
@@ -660,7 +661,7 @@ export class SensorChartCard extends LitElement {
                 this.period === "day" &&
                 main.config.statistic === "max" &&
                 today?.[1] != null &&
-                today[0] >= new Date().setHours(0, 0, 0, 0)
+                today[0] >= dayStart(Date.now(), this.zone)
             ) {
                 parts.push(this.format("common.today_highest", { value: this.number(Math.max(today[1], main.value), scale) + unit }));
             }
@@ -983,7 +984,7 @@ export class SensorChartCard extends LitElement {
     }
 
     private times(start: number, end: number): ReturnType<typeof timeTicks> {
-        return timeTicks(start, end, Math.max(2, Math.floor(this.plotWidth / TIME_PX)));
+        return timeTicks(start, end, Math.max(2, Math.floor(this.plotWidth / TIME_PX)), this.zone);
     }
 
     /** The times under the plot. One too near an end to be whole is left out. */
@@ -1072,7 +1073,7 @@ export class SensorChartCard extends LitElement {
                 </div>`;
             })}
             <div class="widest" aria-hidden="true">
-                ${WIDEST_TIMES.map((time) => html`<b>${this.time(time, this.period === "day" ? "day" : "full")}</b>`)}
+                ${WIDEST_TIMES.map((time) => html`<b>${this.time(moment(time, this.zone), this.period === "day" ? "day" : "full")}</b>`)}
                 ${lines.map((line) =>
                     this.widest(line, scale).map((value) => html`<div><span>${this.swatch(line)}${line.name}</span><b>${value}</b></div>`),
                 )}
@@ -1150,6 +1151,11 @@ export class SensorChartCard extends LitElement {
         return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
     }
 
+    /** The zone chosen in the user's profile. Daily statistics are of Home Assistant's own days, so they are drawn in its zone. */
+    private get zone(): string | undefined {
+        return this.period === "day" || this.hass?.locale?.time_zone === "server" ? this.hass?.config?.time_zone : undefined;
+    }
+
     private get numberFormat(): NumberFormat {
         return { language: this.language, number_format: this.hass?.locale?.number_format };
     }
@@ -1203,7 +1209,7 @@ export class SensorChartCard extends LitElement {
             full: { weekday: "short", ...date, ...clock },
             short: { weekday: "short", ...clock },
         };
-        return new Date(at).toLocaleString(this.language, options[format]);
+        return formatTime(at, this.language, this.zone, options[format]);
     }
 
     static get styles(): CSSResultGroup {

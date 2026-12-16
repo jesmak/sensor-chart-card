@@ -1491,16 +1491,16 @@ function numberLocale({ language, number_format }) {
 var made = /* @__PURE__ */ new Map();
 function formatNumber(format, value, least, most) {
   const key = [format.language, format.number_format, least, most].join("|");
-  let formatter = made.get(key);
-  if (!formatter) {
-    formatter = new Intl.NumberFormat(numberLocale(format), {
+  let formatter2 = made.get(key);
+  if (!formatter2) {
+    formatter2 = new Intl.NumberFormat(numberLocale(format), {
       minimumFractionDigits: least,
       maximumFractionDigits: most,
       useGrouping: format.number_format === "none" ? false : void 0
     });
-    made.set(key, formatter);
+    made.set(key, formatter2);
   }
-  return formatter.format(value);
+  return formatter2.format(value);
 }
 
 // src/look.ts
@@ -1633,6 +1633,44 @@ var lookTip = /* @__PURE__ */ (() => i`
     }
 `)();
 
+// src/time.ts
+var made2 = /* @__PURE__ */ new Map();
+function formatter(language, options) {
+  const key = `${language}|${JSON.stringify(options)}`;
+  let format = made2.get(key);
+  if (!format) made2.set(key, format = new Intl.DateTimeFormat(language, options));
+  return format;
+}
+function formatTime(at, language, zone, options) {
+  return formatter(language, { ...options, timeZone: zone }).format(at);
+}
+var CLOCK = {
+  hourCycle: "h23",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric"
+};
+function wall(at, zone) {
+  const parts = formatter("en-US", { ...CLOCK, timeZone: zone }).formatToParts(at);
+  const part = (type) => Number(parts.find((entry) => entry.type === type).value);
+  return { year: part("year"), month: part("month"), day: part("day"), hour: part("hour"), minute: part("minute") };
+}
+var asUtc = ({ year, month, day, hour, minute }) => Date.UTC(year, month - 1, day, hour, minute);
+function moment(reading, zone) {
+  const target = asUtc(reading);
+  const offset = (at) => asUtc(wall(at, zone)) - at;
+  const before = target - offset(target - 24 * 36e5);
+  if (asUtc(wall(before, zone)) === target) return before;
+  const after = target - offset(target + 24 * 36e5);
+  return asUtc(wall(after, zone)) === target ? after : before;
+}
+function dayStart(at, zone, days = 0) {
+  const { year, month, day } = wall(at, zone);
+  return moment({ year, month, day: day + days, hour: 0, minute: 0 }, zone);
+}
+
 // src/scale.ts
 var HEADROOM = 0.08;
 function roundStep(range, parts) {
@@ -1689,19 +1727,16 @@ var TIME_STEPS = [
   ...[1, 2, 7, 14].map((count) => ({ unit: "day", count, length: count * 24 * HOUR2 })),
   ...[1, 2, 3, 6, 12].map((count) => ({ unit: "month", count, length: count * 30 * 24 * HOUR2 }))
 ];
-function timeTicks(start, end, most) {
+function timeTicks(start, end, most, zone) {
   const { unit, count } = TIME_STEPS.find((step) => (end - start) / step.length <= most + 0.5) ?? TIME_STEPS.at(-1);
-  const at = new Date(start);
-  if (unit === "month") at.setMonth(Math.floor(at.getMonth() / count) * count, 1);
-  at.setHours(0, 0, 0, 0);
+  const first = { ...wall(start, zone), hour: 0, minute: 0 };
+  if (unit === "month") Object.assign(first, { month: Math.floor((first.month - 1) / count) * count + 1, day: 1 });
   const times = [];
-  while (at.getTime() <= end) {
-    if (at.getTime() >= start) times.push(at.getTime());
-    if (unit === "hour") at.setHours(at.getHours() + count);
-    else if (unit === "day") at.setDate(at.getDate() + count);
-    else at.setMonth(at.getMonth() + count);
+  for (let step = 0; ; step += count) {
+    const at = moment({ ...first, [unit]: first[unit] + step }, zone);
+    if (at > end) return { unit, times };
+    if (at >= start && at !== times.at(-1)) times.push(at);
   }
-  return { unit, times };
 }
 function crosses(line, box) {
   return line.some((to, index) => {
@@ -1824,7 +1859,7 @@ var LEVEL_MIX = "color-mix(in srgb, var(--level) 75%, var(--primary-text-color))
 function cssColor(color) {
   return /^[a-z-]+$/.test(color) ? `var(--${color}-color, ${color})` : color;
 }
-var WIDEST_TIMES = [22, 23, 24, 25, 26, 27, 28].map((day) => new Date(2026, 11, day, 22, 58).getTime());
+var WIDEST_TIMES = [22, 23, 24, 25, 26, 27, 28].map((day) => ({ year: 2026, month: 12, day, hour: 22, minute: 58 }));
 var isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 var SensorChartCard = class extends i4 {
   constructor() {
@@ -2116,7 +2151,7 @@ var SensorChartCard = class extends i4 {
     const ahead = this.now + this.hoursAhead * HOUR3;
     const start = this.now - this.hours * HOUR3;
     if (this.period !== "day") return [start, ahead];
-    return [new Date(start).setHours(0, 0, 0, 0), Math.max(ahead, new Date(this.now).setHours(24, 0, 0, 0))];
+    return [dayStart(start, this.zone), Math.max(ahead, dayStart(this.now, this.zone, 1))];
   }
   lines() {
     const colors = this.hass.themes?.darkMode ? COLORS_DARK : COLORS_LIGHT;
@@ -2155,8 +2190,8 @@ var SensorChartCard = class extends i4 {
     const fetched = this.rowsFor === this.fetchKey ? this.rows.get(entity) : void 0;
     if (!fetched) return [];
     const key = [entity, factor, statistic].join("|");
-    const made2 = this.points.get(key);
-    if (made2) return made2;
+    const made3 = this.points.get(key);
+    if (made3) return made3;
     let points = [];
     if (fetched.statistics) {
       points = statisticPoints(fetched.statistics, this.period, statistic, factor);
@@ -2253,7 +2288,7 @@ var SensorChartCard = class extends i4 {
       dot = b2`<i class="dot" style="background: ${this.limitColor(level)}"></i>`;
       if (this.limitName(level)) parts.push(this.limitName(level));
       const today = main.points.at(-1);
-      if (this.period === "day" && main.config.statistic === "max" && today?.[1] != null && today[0] >= (/* @__PURE__ */ new Date()).setHours(0, 0, 0, 0)) {
+      if (this.period === "day" && main.config.statistic === "max" && today?.[1] != null && today[0] >= dayStart(Date.now(), this.zone)) {
         parts.push(this.format("common.today_highest", { value: this.number(Math.max(today[1], main.value), scale) + unit }));
       }
     }
@@ -2506,7 +2541,7 @@ var SensorChartCard = class extends i4 {
     );
   }
   times(start, end) {
-    return timeTicks(start, end, Math.max(2, Math.floor(this.plotWidth / TIME_PX)));
+    return timeTicks(start, end, Math.max(2, Math.floor(this.plotWidth / TIME_PX)), this.zone);
   }
   /** The times under the plot. One too near an end to be whole is left out. */
   axis(start, end) {
@@ -2584,7 +2619,7 @@ var SensorChartCard = class extends i4 {
                 </div>`;
     })}
             <div class="widest" aria-hidden="true">
-                ${WIDEST_TIMES.map((time) => b2`<b>${this.time(time, this.period === "day" ? "day" : "full")}</b>`)}
+                ${WIDEST_TIMES.map((time) => b2`<b>${this.time(moment(time, this.zone), this.period === "day" ? "day" : "full")}</b>`)}
                 ${lines.map(
       (line) => this.widest(line, scale).map((value) => b2`<div><span>${this.swatch(line)}${line.name}</span><b>${value}</b></div>`)
     )}
@@ -2651,6 +2686,10 @@ var SensorChartCard = class extends i4 {
   get language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
   }
+  /** The zone chosen in the user's profile. Daily statistics are of Home Assistant's own days, so they are drawn in its zone. */
+  get zone() {
+    return this.period === "day" || this.hass?.locale?.time_zone === "server" ? this.hass?.config?.time_zone : void 0;
+  }
   get numberFormat() {
     return { language: this.language, number_format: this.hass?.locale?.number_format };
   }
@@ -2698,7 +2737,7 @@ var SensorChartCard = class extends i4 {
       full: { weekday: "short", ...date, ...clock },
       short: { weekday: "short", ...clock }
     };
-    return new Date(at).toLocaleString(this.language, options[format]);
+    return formatTime(at, this.language, this.zone, options[format]);
   }
   static get styles() {
     return [

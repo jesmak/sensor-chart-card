@@ -25,7 +25,9 @@ export interface HistoryRow {
 export interface HomeAssistant {
     states: Record<string, HassEntity | undefined>;
     language?: string;
-    locale?: { language?: string; time_format?: string; number_format?: string };
+    /** The user's profile settings. `time_zone` is "local", the browser's, or "server". */
+    locale?: { language?: string; time_format?: string; number_format?: string; time_zone?: string };
+    config?: { time_zone?: string };
     themes?: { darkMode?: boolean };
     callWS<T>(message: Record<string, unknown>): Promise<T>;
     formatEntityName?(state: HassEntity, parts: unknown): string;
