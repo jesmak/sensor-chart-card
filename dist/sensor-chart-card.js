@@ -722,10 +722,10 @@ function lastOf(points) {
 }
 
 // src/editor-parts.ts
-function helperOf(text, name) {
+function helperOf(text, name, title = "") {
   const key = `editor.${name}_helper`;
   const helper = text(key);
-  return helper === key ? void 0 : helper;
+  return helper === key ? void 0 : helper.replace("{title}", () => title);
 }
 function dropdown(name, values, text) {
   return {
@@ -973,9 +973,10 @@ var en_default = {
     default_title: "Sensors",
     ahead_highest: "{name} at most {value} {time}",
     today_highest: "at most {value} today",
-    loading: "Loading",
     no_data: "No data from this time",
-    no_entity: "Entity not found",
+    choose_sensors: "Add the sensors in the card's settings",
+    missing_one: "Entity not found",
+    missing_other: "{count} entities not found",
     fetch_failed: "Couldn't get the data. Trying again in a minute.",
     invalid_entities: "The card needs at least one line, and every line needs an entity",
     invalid_limits: "Every limit needs a number as its value",
@@ -988,8 +989,9 @@ var en_default = {
     layout_values: "Values under the title",
     layout_names: "Names at the lines' ends",
     title: "Title",
-    title_helper: "Left empty, the title shown is the sensor's name, or Sensors when there are several. If a space is set as its content, the title is hidden. With no title and no icon the whole header is hidden, unless it says something else too.",
+    title_helper: "Left empty, the title shown is the sensor's name, or {title} when there are several. If a space is set as its content, the title is hidden. With no title and no icon the whole header is hidden, unless it says something else too.",
     icon: "Icon",
+    icon_color: "Colour the icon by state",
     entities: "Lines",
     entities_none: "No lines",
     entity_add: "Add a line",
@@ -1064,9 +1066,10 @@ var fi_default = {
     default_title: "Anturit",
     ahead_highest: "{name} enint\xE4\xE4n {value} {time}",
     today_highest: "t\xE4n\xE4\xE4n enint\xE4\xE4n {value}",
-    loading: "Ladataan",
     no_data: "Ei tietoja t\xE4lt\xE4 ajalta",
-    no_entity: "Entiteetti\xE4 ei l\xF6ydy",
+    choose_sensors: "Lis\xE4\xE4 anturit kortin asetuksista",
+    missing_one: "Entiteetti\xE4 ei l\xF6ydy",
+    missing_other: "{count} entiteetti\xE4 ei l\xF6ydy",
     fetch_failed: "Tietoja ei saatu. Yritet\xE4\xE4n uudelleen minuutin p\xE4\xE4st\xE4.",
     invalid_entities: "Kortti tarvitsee v\xE4hint\xE4\xE4n yhden viivan, ja jokaisella viivalla on oltava entiteetti",
     invalid_limits: "Jokaisella rajalla on oltava lukuarvo",
@@ -1079,8 +1082,9 @@ var fi_default = {
     layout_values: "Arvot otsikon alla",
     layout_names: "Nimet viivojen p\xE4iss\xE4",
     title: "Otsikko",
-    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n anturin nimi, tai Anturit, jos antureita on useita. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan. Ilman otsikkoa ja kuvaketta koko otsikkorivi piilotetaan, jos siin\xE4 ei ole muuta tietoa.",
+    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n anturin nimi, tai {title}, jos antureita on useita. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan. Ilman otsikkoa ja kuvaketta koko otsikkorivi piilotetaan, jos siin\xE4 ei ole muuta tietoa.",
     icon: "Kuvake",
+    icon_color: "V\xE4rit\xE4 kuvake tilan mukaan",
     entities: "Viivat",
     entities_none: "Ei viivoja",
     entity_add: "Lis\xE4\xE4 viiva",
@@ -1185,13 +1189,33 @@ function browserLanguage() {
 var LAYOUTS = ["zones", "values", "names"];
 var PERIODS = ["auto", "raw", "5minute", "hour", "day"];
 var STATISTICS = ["mean", "min", "max"];
+var DEFAULT_ICON = "mdi:chart-line";
+function iconOf({ icon }) {
+  return (icon ?? DEFAULT_ICON).trim();
+}
+function mainEntityOf(entities) {
+  const picked = entities.filter((entity) => entity.entity);
+  const measured = picked.filter((entity) => !entity.attribute);
+  const main = measured.length ? measured : picked;
+  if (main.some((entity) => entity.entity !== main[0].entity)) return void 0;
+  return main.find((entity) => !entity.faint) ?? main[0];
+}
+function coloredByLimits({ color_by_limits, limits }) {
+  return !!color_by_limits && !!limits?.length;
+}
 
 // src/editor.ts
 var DOMAINS = ["sensor", "number", "input_number", "counter"];
 var SCALE_ENDS = ["soft_min", "soft_max", "hard_min", "hard_max"];
 var number = (options = {}) => ({ number: { mode: "box", step: "any", ...options } });
-function topSchema(text) {
-  return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
+function topSchema(config, text) {
+  const colored = iconOf(config) && coloredByLimits(config) && mainEntityOf(config.entities);
+  return [
+    layoutField(LAYOUTS, text),
+    { name: "title", selector: { text: {} } },
+    { name: "icon", selector: { icon: {} } },
+    ...colored ? [{ name: "icon_color", selector: { boolean: {} } }] : []
+  ];
 }
 function entitySchema({ attribute }, values, raw, text) {
   return [
@@ -1255,6 +1279,8 @@ function limitsSchema(config) {
 }
 var DEFAULTS = {
   layout: "zones",
+  icon: DEFAULT_ICON,
+  icon_color: true,
   hours_to_show: 24,
   period: "auto",
   chart_rows: "2",
@@ -1279,6 +1305,7 @@ function configOf(data, entities) {
     config.limits = config.limits.map((limit) => ({ ...limit, value: limit.value ?? 0 }));
   }
   for (const key of ["title", "unit"]) if (data[key] === "") config[key] = "";
+  if (empty(data.icon)) config.icon = "";
   return { ...config, entities };
 }
 function listValues({ entity, attribute }, hass) {
@@ -1309,10 +1336,10 @@ var SensorChartCardEditor = class extends i4 {
                 .data=${formData(this.config)}
                 .schema=${schema}
                 .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry) => helperOf(text, entry.name)}
+                .computeHelper=${(entry) => helperOf(text, entry.name, text("common.default_title"))}
                 @value-changed=${this.valueChanged}
             ></ha-form>`;
-    return b2`${form(topSchema(text))} ${this.entityList()} ${form(chartSchema(this.config, text))}
+    return b2`${form(topSchema(this.config, text))} ${this.entityList()} ${form(chartSchema(this.config, text))}
             <div class="editor-helper">${this.text("editor.limits_note")}</div>
             ${form(limitsSchema(this.config))}`;
   }
@@ -1632,6 +1659,208 @@ var lookTip = /* @__PURE__ */ (() => i`
         display: none;
     }
 `)();
+var PROBLEM_ICONS = {
+  /** Nothing has been chosen in the card's settings yet. */
+  setup: "mdi:cog-outline",
+  /** What is chosen doesn't exist, or the card can't draw it. */
+  missing: "mdi:help-circle-outline",
+  /** It exists, but has no data right now. */
+  unavailable: "mdi:cloud-off-outline"
+};
+var IDS_GAP_PX = 6;
+var IDS_EDGE_PX = 8;
+var lookMessage = /* @__PURE__ */ (() => i`
+    .look-message {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+    }
+
+    .look-message > ha-icon {
+        flex: none;
+        display: flex;
+    }
+
+    .look-message-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .look-header + .look-message:not(.look-middle) {
+        margin-top: 8px;
+    }
+
+    .look-message.look-middle {
+        flex: 1 1 auto;
+        box-sizing: border-box;
+        justify-content: center;
+        text-align: center;
+    }
+
+    .look-message.look-middle:not(.look-beside) {
+        flex-direction: column;
+        gap: 6px;
+        --mdc-icon-size: 24px;
+    }
+
+    .look-plot > .look-message.look-middle {
+        position: absolute;
+        inset: 0;
+        padding: 0 12px;
+    }
+
+    /* Beside its icon the text has one line, and the button after it stays whole. */
+    .look-message.look-beside .look-message-text {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .look-message.look-beside .look-message-words {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* A 24 px target that leaves the line 18 px high. */
+    .look-ids-button {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        margin: -3px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        vertical-align: middle;
+        line-height: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-ids-button ha-icon {
+        display: flex;
+    }
+
+    .look-ids-button.look-pinned {
+        background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+    }
+
+    .look-ids-button:focus-visible {
+        outline: 2px solid var(--primary-color);
+    }
+
+    @media (hover: hover) {
+        .look-ids-button:hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+        }
+    }
+
+    /* The tooltip's box, in the top layer, where no card clips it. */
+    .look-ids {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        text-align: start;
+        overflow-wrap: anywhere;
+        user-select: text;
+    }
+`)();
+var shownIds;
+function hideIds() {
+  shownIds?.togglePopover(false);
+}
+function showIds(button) {
+  const popup = button.nextElementSibling;
+  popup.togglePopover(true);
+  const at = button.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = popup;
+  const left = Math.min(at.left + at.width / 2 - width / 2, window.innerWidth - width - IDS_EDGE_PX);
+  const above = at.top - IDS_GAP_PX - height;
+  popup.style.left = `${Math.max(left, IDS_EDGE_PX)}px`;
+  popup.style.top = `${above >= IDS_EDGE_PX ? above : at.bottom + IDS_GAP_PX}px`;
+  shownIds = popup;
+  window.addEventListener("scroll", hideIds, true);
+}
+function enterIds(event) {
+  const button = event.currentTarget;
+  button.popoverTargetElement = button.nextElementSibling;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) showIds(button);
+}
+function leaveIds(event) {
+  const button = event.currentTarget;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) {
+    button.nextElementSibling.togglePopover(false);
+  }
+}
+function pinIds(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const button = event.currentTarget;
+  if (button.classList.toggle("look-pinned")) showIds(button);
+  else button.nextElementSibling.togglePopover(false);
+}
+function closingIds(event) {
+  if (event.newState !== "closed") return;
+  const popup = event.currentTarget;
+  popup.previousElementSibling?.classList.remove("look-pinned");
+  if (shownIds === popup) {
+    shownIds = void 0;
+    window.removeEventListener("scroll", hideIds, true);
+  }
+}
+function idsInfo(ids) {
+  return b2`<button
+            class="look-ids-button"
+            type="button"
+            aria-label=${ids.join(", ")}
+            @pointerenter=${enterIds}
+            @pointerleave=${leaveIds}
+            @click=${pinIds}
+        >
+            <ha-icon icon="mdi:information-outline"></ha-icon>
+        </button>
+        <div class="look-ids" popover="auto" @beforetoggle=${closingIds} @click=${(event) => event.stopPropagation()}>
+            ${ids.map((id) => b2`<div>${id}</div>`)}
+        </div>`;
+}
+function message(classes, icon, text, ids) {
+  return b2`<div class="look-message ${classes}">
+        <ha-icon icon=${icon}></ha-icon>
+        <div class="look-message-text">
+            <span class="look-message-words" title=${classes.includes("look-beside") ? text : A}>${text}</span>
+            ${ids.length ? idsInfo(ids) : A}
+        </div>
+    </div>`;
+}
+function problem(kind, text, { ids = [], beside = false } = {}) {
+  return message(beside ? "look-middle look-beside" : "look-middle", PROBLEM_ICONS[kind], text, ids);
+}
+function nothingToShow(icon, text, { middle = false, beside = false } = {}) {
+  return message(`${middle ? "look-middle" : ""} ${middle && beside ? "look-beside" : ""}`.trim(), icon, text, []);
+}
 
 // src/time.ts
 var made2 = /* @__PURE__ */ new Map();
@@ -1851,6 +2080,7 @@ var NAME_PX = 14;
 var TIME_PX = 62;
 var AXIS_IN_PX = 18;
 var TIP_GAP = 10;
+var MESSAGE_PX = 60;
 var COLORS_LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#6a4ce2"];
 var COLORS_DARK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#9887ef"];
 var LIMIT_COLORS = ["#ffd23a", "#ff9233", "#f0525f", "#a874f5"];
@@ -1920,7 +2150,7 @@ var SensorChartCard = class extends i4 {
     const below = (low, high) => low == null || high == null || low < high;
     if (scale.some((end) => !optional(end, () => true))) refuse("invalid_scale");
     if (!below(config.soft_min, config.soft_max) || !below(config.hard_min, config.hard_max)) refuse("invalid_scale");
-    if (!optional(config.hours_to_show, (hours) => hours > 0) || !optional(config.decimals, (decimals) => decimals >= 0 && decimals <= 6) || !optional(config.chart_rows, (rows) => [HALF_ROW, 1, 2, 3].includes(rows)) || !optional(config.chart_height, (height) => height > 0) || !oneOf(config.layout, LAYOUTS) || !oneOf(config.period, PERIODS)) {
+    if (!optional(config.hours_to_show, (hours) => hours > 0) || !optional(config.decimals, (decimals) => decimals >= 0 && decimals <= 6) || !optional(config.chart_rows, (rows) => [HALF_ROW, 1, 2, 3].includes(rows)) || !optional(config.chart_height, (height) => height > 0) || !oneOf(config.layout, LAYOUTS) || !oneOf(config.period, PERIODS) || !oneOf(config.icon_color, [true, false]) || config.icon != null && typeof config.icon !== "string") {
       refuse("invalid_configuration");
     }
     this.config = config;
@@ -1942,15 +2172,16 @@ var SensorChartCard = class extends i4 {
   get measured() {
     return [...new Set(this.entities.filter((entity) => !entity.attribute).map((entity) => entity.entity))];
   }
-  /**
-   * The one sensor whose reading stands at the title's right, when every measured line is of the same one. A line from an
-   * attribute only goes with the others.
-   */
+  /** The one sensor whose reading stands at the title's right, if there is one. */
   get mainEntity() {
-    const measured = this.entities.filter((entity) => !entity.attribute);
-    const main = measured.length ? measured : this.entities;
-    if (main.some((entity) => entity.entity !== main[0].entity)) return void 0;
-    return main.find((entity) => !entity.faint) ?? main[0];
+    return mainEntityOf(this.entities);
+  }
+  get byLimits() {
+    return !!this.config && coloredByLimits(this.config);
+  }
+  /** The sensors Home Assistant doesn't have. */
+  get missing() {
+    return [...new Set(this.entities.map(({ entity }) => entity))].filter((id) => !this.hass.states[id]);
   }
   /** The lines that go on past now. */
   get aheadLines() {
@@ -1972,7 +2203,7 @@ var SensorChartCard = class extends i4 {
   get hasSub() {
     if (this.layoutName === "values" || !this.mainEntity || this.low) return false;
     const named = !!this.config?.base_name || !!this.config?.limits?.some((limit) => limit.name);
-    return !!this.config?.color_by_limits && named || this.aheadLines.length > 0;
+    return this.byLimits && named || this.aheadLines.length > 0;
   }
   /** Whether the names layout has anything to name. One plain line has its name in the title. */
   get hasNames() {
@@ -1993,7 +2224,7 @@ var SensorChartCard = class extends i4 {
   }
   /** Whether there is a title, an icon or a reading to show. A title that isn't set has a name in its place. */
   get hasHeader() {
-    return this.givenTitle !== "" || !!this.config?.icon || !!this.mainEntity;
+    return this.givenTitle !== "" || !!iconOf(this.config ?? {}) || !!this.mainEntity;
   }
   /** What the card's parts add up to around a chart height in pixels. */
   partsPx(chart, padding) {
@@ -2111,8 +2342,9 @@ var SensorChartCard = class extends i4 {
   measure() {
     const card = this.renderRoot.querySelector("ha-card");
     const plot = card?.querySelector(".look-plot");
-    if (!card?.offsetWidth || !plot) return;
+    if (!card?.offsetWidth) return;
     this.narrow = card.offsetWidth < NARROW_PX;
+    if (!plot) return;
     this.plotWidth = plot.clientWidth;
     this.plotHeight = plot.clientHeight;
     const legend = plot.querySelector(".look-legend");
@@ -2163,7 +2395,7 @@ var SensorChartCard = class extends i4 {
       const factor = config.factor ?? 1;
       const before = lines.at(-1);
       const shares = before && config.faint && before.config.entity === config.entity;
-      const plain = config.faint && this.config.color_by_limits;
+      const plain = config.faint && this.byLimits;
       const color = config.color ? cssColor(config.color) : plain ? "var(--secondary-text-color)" : shares ? before.color : colors[next++] ?? "var(--secondary-text-color)";
       const points = config.attribute ? this.listedPoints(config) : this.fetchedPoints(config, start);
       lines.push({
@@ -2205,7 +2437,7 @@ var SensorChartCard = class extends i4 {
   }
   entityName(id) {
     const entity = this.hass.states[id];
-    if (!entity) return id;
+    if (!entity) return this.text("common.missing_one");
     return this.hass.formatEntityName?.(entity, [{ type: "device" }, { type: "entity" }]) || String(entity.attributes.friendly_name ?? id);
   }
   /** The chart's unit: the one set, or the first sensor's own while its readings are drawn as they are. */
@@ -2227,6 +2459,12 @@ var SensorChartCard = class extends i4 {
   }
   render() {
     if (!this.config || !this.hass) return A;
+    const trouble = this.trouble();
+    if (trouble) {
+      return b2`<ha-card class="${this.narrow ? "narrow" : ""}" style="height: ${this.heightPx}px"
+                ><div class="content">${this.troubleHeader()} ${trouble}</div></ha-card
+            >`;
+    }
     const lines = this.lines();
     const [start, end] = this.span;
     const drawn = lines.flatMap((line) => line.points.map((point) => point[1])).filter((value) => value !== null);
@@ -2258,18 +2496,39 @@ var SensorChartCard = class extends i4 {
             </div></ha-card
         >`;
   }
+  /** What keeps the card from showing anything: no sensor picked yet, or none of the picked ones there. */
+  trouble() {
+    if (!this.entities.length) return problem("setup", this.text("common.choose_sensors"));
+    const { missing } = this;
+    if (this.entities.some(({ entity }) => !missing.includes(entity))) return void 0;
+    return problem("missing", this.missingText(missing), { ids: missing });
+  }
+  missingText(ids) {
+    return ids.length === 1 ? this.text("common.missing_one") : this.format("common.missing_other", { count: formatNumber(this.numberFormat, ids.length, 0, 0) });
+  }
+  disc() {
+    const icon = iconOf(this.config);
+    return icon ? b2`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : A;
+  }
+  /** The icon and the title alone, while a problem keeps the card from showing any reading. */
+  troubleHeader() {
+    const title = this.givenTitle ?? (this.mainEntity?.name || this.text("common.default_title"));
+    if (!title && !iconOf(this.config)) return A;
+    return b2`<div class="look-header">${this.disc()}<span class="look-title" title=${title}>${title}</span></div>`;
+  }
   /** The icon, the title and the one sensor's reading. With nothing to hold, the row is left out and the chart has its room. */
   header(lines) {
     if (!this.hasHeader) return A;
-    const { icon } = this.config;
     const main = this.mainEntity;
+    const { missing } = this;
     const title = this.givenTitle ?? (main ? lines.find((line) => line.config === main)?.name ?? "" : this.text("common.default_title"));
     const value = main ? lines.find((line) => line.config === main)?.value ?? null : null;
-    const level = value !== null && this.config.color_by_limits ? `--level: ${this.limitColor(levelOf(value, this.limits))}` : "";
-    const state = level ? `${level}; --look-state: ${LEVEL_MIX}` : A;
+    const level = value !== null && this.byLimits ? `--level: ${this.limitColor(levelOf(value, this.limits))}` : "";
+    const state = level ? `${level}${this.config.icon_color === false ? "" : `; --look-state: ${LEVEL_MIX}`}` : A;
     return b2`<div class="look-header" style=${state}>
-            ${icon ? b2`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : A}
+            ${this.disc()}
             <span class="look-title" title=${title}>${title}</span>
+            ${missing.length ? idsInfo(missing) : A}
             ${main ? this.tappable(
       main.entity,
       b2`<span style=${level}>${this.number(value)}</span>${this.unit ? b2`<small>${this.unit}</small>` : A}`,
@@ -2283,7 +2542,7 @@ var SensorChartCard = class extends i4 {
     const parts = [];
     const main = lines.find((line) => line.config === this.mainEntity);
     let dot = A;
-    if (this.config.color_by_limits && main && main.value !== null) {
+    if (this.byLimits && main && main.value !== null) {
       const level = levelOf(main.value, this.limits);
       dot = b2`<i class="dot" style="background: ${this.limitColor(level)}"></i>`;
       if (this.limitName(level)) parts.push(this.limitName(level));
@@ -2319,7 +2578,7 @@ var SensorChartCard = class extends i4 {
   }
   /** Whether the limits colour the line. A fainter one, which goes with another, keeps its own colour. */
   colored({ config }) {
-    return !!this.config.color_by_limits && !config.faint;
+    return this.byLimits && !config.faint;
   }
   swatch(line) {
     return b2`<i
@@ -2327,12 +2586,12 @@ var SensorChartCard = class extends i4 {
             style="--line: ${line.color}"
         ></i>`;
   }
-  /** The plot's text while there is nothing to draw. */
+  /** The plot's text while there is nothing to draw, and none until the recorder has answered. */
   message() {
-    const missing = this.entities.length > 0 && this.entities.every(({ entity }) => !this.hass.states[entity]);
-    const loading = this.rowsFor !== this.fetchKey && this.measured.length;
-    const key = missing ? "no_entity" : this.failed ? "fetch_failed" : loading ? "loading" : "no_data";
-    return b2`<span class="message">${this.text(`common.${key}`)}</span>`;
+    const beside = this.plotHeight < MESSAGE_PX;
+    if (this.failed) return problem("unavailable", this.text("common.fetch_failed"), { beside });
+    if (this.rowsFor !== this.fetchKey && this.measured.length) return A;
+    return nothingToShow("mdi:chart-line", this.text("common.no_data"), { middle: true, beside });
   }
   /** Everything inside the plot: the zones or the limits, the grid, the lines, and the plates over them. */
   plot(lines, scale, start, end) {
@@ -2348,7 +2607,7 @@ var SensorChartCard = class extends i4 {
     const y3 = (value) => height - 2 - (value - scale.min) / (scale.max - scale.min) * (height - 2 - top);
     const across = (value, kind, style = "") => w`<line class=${kind} style=${style} x1="0" x2=${width} y1=${y3(value)} y2=${y3(value)} />`;
     const grid = scale.ticks.filter((tick) => !zones || inView.every(({ value }) => Math.abs(y3(value) - y3(tick)) >= EDGE_CLEAR_PX));
-    const byLimits = this.config.color_by_limits && limits.length > 0;
+    const { byLimits } = this;
     const drawn = lines.map((line) => pixels(line.points, x2, y3, line.held));
     const ahead = end > this.now && this.hoursAhead > 0 ? x2(this.now) : void 0;
     const nowLine = this.config.now_line !== false;
@@ -2742,6 +3001,7 @@ var SensorChartCard = class extends i4 {
   static get styles() {
     return [
       lookHeader,
+      lookMessage,
       lookPlot,
       lookTip,
       i`
@@ -3116,14 +3376,6 @@ var SensorChartCard = class extends i4 {
                     position: absolute;
                     transform: translateX(-50%);
                     white-space: nowrap;
-                }
-
-                .message {
-                    position: absolute;
-                    inset: 10px;
-                    font-size: 13px;
-                    line-height: 18px;
-                    color: var(--secondary-text-color);
                 }
 
                 .look-tip {

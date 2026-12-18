@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { configOf, entitySchema, formData, limitsSchema, lineData, lineOf } from "../src/editor";
+import { configOf, entitySchema, formData, limitsSchema, lineData, lineOf, topSchema } from "../src/editor";
 
 const type = "custom:sensor-chart-card";
 const entities = [{ entity: "sensor.dust" }];
@@ -18,6 +18,20 @@ describe("the editor's fields", () => {
         const config = { type, entities, limits: [{ value: 20 }] };
         expect(names(limitsSchema(config))).not.toContain("base_name");
         expect(names(limitsSchema({ ...config, color_by_limits: true }))).toContain("base_name");
+    });
+
+    it("have the icon's colour only where a limit gives it one", () => {
+        const config = { type, entities, limits: [{ value: 20 }], color_by_limits: true };
+        const offered = (change: object) => names(topSchema({ ...config, ...change }, (key) => key)).includes("icon_color");
+        expect(offered({})).toBe(true);
+        for (const change of [
+            { icon: "" },
+            { color_by_limits: false },
+            { limits: [] },
+            { entities: [...entities, { entity: "sensor.pollen" }] },
+        ]) {
+            expect(offered(change), JSON.stringify(change)).toBe(false);
+        }
     });
 });
 
@@ -51,6 +65,13 @@ describe("the editor's data", () => {
     it("keeps a space as the title, and leaves out a cleared one", () => {
         expect(configOf({ type, title: " " }, entities).title).toBe(" ");
         expect(configOf({ type, title: undefined }, entities)).not.toHaveProperty("title");
+    });
+
+    it("shows the default icon, and keeps a cleared one as none", () => {
+        const data = formData({ type, entities });
+        expect(data.icon).toBe("mdi:chart-line");
+        expect(configOf({ ...data, icon: undefined }, entities)).toEqual({ type, entities, icon: "" });
+        expect(configOf(formData({ type, entities, icon: "" }), entities)).toEqual({ type, entities, icon: "" });
     });
 
     it("leaves a line's defaults out, and keeps its entity while empty", () => {

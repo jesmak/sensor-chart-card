@@ -14,6 +14,13 @@ const card = (config: unknown) => {
     return element;
 };
 
+/** Waits for the card's first answer from the recorder to be drawn. */
+async function fetched(element: SensorChartCard): Promise<void> {
+    await element.updateComplete;
+    await vi.waitFor(() => expect((element as unknown as { fetching: boolean }).fetching).toBe(false));
+    await element.updateComplete;
+}
+
 afterEach(() => document.body.replaceChildren());
 
 describe("setConfig", () => {
@@ -33,6 +40,8 @@ describe("setConfig", () => {
             { hours_to_show: 0 },
             { layout: "lines" },
             { period: "week" },
+            { icon_color: "yes" },
+            { icon: 5 },
             { entities: [{ entity: "sensor.dust", attribute: "hours", hours_back: -1 }] },
         ]) {
             expect(() => card({ type, entities, ...bad }), JSON.stringify(bad)).toThrow();
@@ -91,7 +100,7 @@ describe("fetching", () => {
         element.hass = hass(callWS);
         document.body.append(element);
         await element.updateComplete;
-        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        await fetched(element);
         return element;
     };
 
@@ -126,7 +135,7 @@ describe("fetching", () => {
             states: { ...states, "sensor.normal": { entity_id: "sensor.normal", state: "7", attributes: { normal } } },
         } as unknown as HomeAssistant;
         document.body.append(element);
-        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        await fetched(element);
         expect(callWS).toHaveBeenCalledTimes(1);
         expect(callWS).toHaveBeenCalledWith(expect.objectContaining({ statistic_ids: ["sensor.dust"] }));
         expect(element.shadowRoot!.querySelector(".main")!.textContent).toContain("4");
@@ -134,10 +143,29 @@ describe("fetching", () => {
 
     it("says what is wrong, rather than loading forever or claiming that there is no data", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        const message = (element: SensorChartCard) => element.shadowRoot!.querySelector(".message")!.textContent;
+        const message = (element: SensorChartCard) => element.shadowRoot!.querySelector(".look-message-words")!.textContent;
         expect(message(await shown({}, vi.fn().mockRejectedValue(new Error("starting"))))).toContain("Couldn't get the data");
         expect(message(await shown({}, async () => ({})))).toBe("No data from this time");
         expect(message(await shown({ entities: [{ entity: "sensor.gone" }] }, async () => ({})))).toBe("Entity not found");
+        expect(message(await shown({ entities: [{ entity: "" }] }, async () => ({})))).toBe("Add the sensors in the card's settings");
+    });
+
+    it("leaves only the icon and the title over a problem, and keeps the card's height", async () => {
+        const element = await shown({ entities: [{ entity: "sensor.gone" }], title: "Air" }, async () => ({}));
+        const root = element.shadowRoot!;
+        expect(root.querySelector(".look-title")!.textContent).toBe("Air");
+        expect(root.querySelector(".main, .look-plot")).toBeNull();
+        expect(root.querySelector(".look-ids")!.textContent).toContain("sensor.gone");
+        expect(root.querySelector("ha-card")!.getAttribute("style")).toBe("height: 248px");
+    });
+
+    it("has the IDs of the sensors that are missing among others only behind the header's info button", async () => {
+        const lines = [...entities, { entity: "sensor.gone" }, { entity: "sensor.gone", statistic: "max" }, { entity: "sensor.lost" }];
+        const root = (await shown({ entities: lines, layout: "values" }, async () => ({}))).shadowRoot!;
+        const ids = root.querySelector(".look-ids")!;
+        expect([...ids.children].map((id) => id.textContent)).toEqual(["sensor.gone", "sensor.lost"]);
+        ids.remove();
+        expect(root.textContent).not.toContain("sensor.gone");
     });
 });
 
@@ -213,9 +241,13 @@ describe("the popup", () => {
         const values = [6, 6.4, 12, 9158, -3, 40];
         const callWS = async () => ({ "sensor.dust": values.map((mean, i) => ({ start: now - (values.length - i) * 300_000, mean })) });
         const element = card({ type, entities, unit: "ms", decimals: 1, color_by_limits: true, limits: [{ value: 30, name: "High" }] });
-        element.hass = { states: {}, language: "en", callWS } as unknown as HomeAssistant;
+        element.hass = {
+            states: { "sensor.dust": { entity_id: "sensor.dust", state: "4", attributes: {} } },
+            language: "en",
+            callWS,
+        } as unknown as HomeAssistant;
         document.body.append(element);
-        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        await fetched(element);
         (element as unknown as { hover: number }).hover = now - 450_000;
         await element.updateComplete;
         const reserved = [...element.shadowRoot!.querySelectorAll(".widest div b")].map((value) => value.textContent);
@@ -232,7 +264,7 @@ describe("the keyboard", () => {
         element.hass = { states: { "sensor.dust": { state: "7", attributes: {} } }, language: "en", callWS } as unknown as HomeAssistant;
         document.body.append(element);
         await element.updateComplete;
-        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        await fetched(element);
         const plot = element.shadowRoot!.querySelector(".look-plot")!;
         const press = async (key: string) => {
             plot.dispatchEvent(new KeyboardEvent("keydown", { key }));
@@ -254,7 +286,10 @@ describe("the keyboard", () => {
 describe("the title", () => {
     const header = async (config: object) => {
         const element = card({ type, entities, ...config });
-        element.hass = { states: {}, language: "en", callWS: async () => ({}) } as unknown as HomeAssistant;
+        const states = Object.fromEntries(
+            ["sensor.dust", "sensor.pollen"].map((id) => [id, { state: "4", attributes: { friendly_name: id } }]),
+        );
+        element.hass = { states, language: "en", callWS: async () => ({}) } as unknown as HomeAssistant;
         document.body.append(element);
         await element.updateComplete;
         const title = element.shadowRoot!.querySelector(".look-title")?.textContent;
@@ -271,7 +306,7 @@ describe("the title", () => {
     });
 
     it("takes its row with it when there is nothing else in it, and the card is that much lower", async () => {
-        const none = { entities: two, title: " ", chart_height: 162 };
+        const none = { entities: two, title: " ", icon: "", chart_height: 162 };
         expect(await header(none)).toEqual({ title: undefined, rows: 4 });
         expect(await header({ ...none, icon: "mdi:blur" })).toEqual({ title: "", rows: 5 });
     });
@@ -293,7 +328,7 @@ describe("the time zone", () => {
             } as unknown as HomeAssistant;
             document.body.append(element);
             await element.updateComplete;
-            await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+            await fetched(element);
             Object.assign(element, { hover: start });
             await element.updateComplete;
             return element.shadowRoot!.querySelector(".look-plot")!.getAttribute("aria-label");
@@ -321,7 +356,7 @@ describe("the legend", () => {
         element.hass = hass as unknown as HomeAssistant;
         document.body.append(element);
         await element.updateComplete;
-        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        await fetched(element);
         Object.assign(element, { plotWidth: 400, plotHeight: 100 });
         await element.updateComplete;
         const values = () => [...element.shadowRoot!.querySelectorAll(".look-legend b")].map((value) => value.textContent);
@@ -333,6 +368,33 @@ describe("the legend", () => {
 });
 
 describe("the icon", () => {
+    const drawn = async (config: object) => {
+        const element = card({ type, entities, ...config });
+        const now = Date.now();
+        element.hass = {
+            states: { "sensor.dust": { entity_id: "sensor.dust", state: "4", attributes: {} } },
+            language: "en",
+            callWS: async () => ({ "sensor.dust": [4, 5].map((mean, i) => ({ start: now - (2 - i) * 300_000, mean })) }),
+        } as unknown as HomeAssistant;
+        document.body.append(element);
+        await fetched(element);
+        Object.assign(element, { plotWidth: 400, plotHeight: 100 });
+        await element.updateComplete;
+        return element.shadowRoot!;
+    };
+
+    it("is the card's own when none is set, and none when it is blank", async () => {
+        expect((await drawn({})).querySelector(".look-disc ha-icon")!.getAttribute("icon")).toBe("mdi:chart-line");
+        for (const icon of ["", " "]) expect((await drawn({ icon })).querySelector(".look-disc")).toBeNull();
+    });
+
+    it("leaves the limits' colours off the line too when there are no limits", async () => {
+        const stroke = async (limits: object[]) =>
+            (await drawn({ color_by_limits: true, limits })).querySelector("path.line")!.getAttribute("stroke");
+        expect(await stroke([{ value: 3 }])).toBe("url(#by-limits)");
+        expect(await stroke([])).toMatch(/^#/);
+    });
+
     it("is in the colour of the limit the reading is over, when the limits colour the line", async () => {
         const color = async (config: object) => {
             const limits = [{ value: 3, color: "#123456" }];
@@ -348,6 +410,8 @@ describe("the icon", () => {
         };
         expect(await color({ color_by_limits: true })).toMatch(/--level: #123456; --look-state: /);
         expect(await color({})).toBe("");
+        expect(await color({ color_by_limits: true, icon_color: false })).toBe("--level: #123456");
+        expect(await color({ color_by_limits: true, limits: [] })).toBe("");
     });
 });
 
@@ -437,7 +501,7 @@ describe("a line from an attribute", () => {
         } as unknown as HomeAssistant;
         document.body.append(element);
         await element.updateComplete;
-        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        await fetched(element);
         const inside = element as unknown as {
             lines(): Drawn[];
             at(time: number, lines: Drawn[]): { line: Drawn }[];
@@ -562,9 +626,13 @@ describe("the zones", () => {
             soft_max: 30,
             limits: [{ value: limit, name: "High" }],
         });
-        element.hass = { states: {}, language: "en", callWS } as unknown as HomeAssistant;
+        element.hass = {
+            states: { "sensor.dust": { entity_id: "sensor.dust", state: "4", attributes: {} } },
+            language: "en",
+            callWS,
+        } as unknown as HomeAssistant;
         document.body.append(element);
-        await vi.waitFor(() => expect(element.shadowRoot!.textContent).not.toContain("Loading"));
+        await fetched(element);
         Object.assign(element, { plotWidth: 400, plotHeight: 100 });
         await element.updateComplete;
         return [...element.shadowRoot!.querySelectorAll(".look-plate")].map((plate) => plate.textContent!.trim());

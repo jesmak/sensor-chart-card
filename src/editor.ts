@@ -22,7 +22,7 @@ import {
 import type { ItemRow, Text } from "./editor-parts";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { LAYOUTS, PERIODS, STATISTICS } from "./types";
+import { DEFAULT_ICON, LAYOUTS, PERIODS, STATISTICS, coloredByLimits, iconOf, mainEntityOf } from "./types";
 import type { EntityConfig, LimitConfig, SensorChartCardConfig } from "./types";
 
 interface SchemaEntry {
@@ -34,9 +34,15 @@ const SCALE_ENDS = ["soft_min", "soft_max", "hard_min", "hard_max"];
 
 const number = (options: Record<string, unknown> = {}) => ({ number: { mode: "box", step: "any", ...options } });
 
-/** The layout, the title and the icon. */
-function topSchema(text: Text): unknown[] {
-    return [layoutField(LAYOUTS, text), { name: "title", selector: { text: {} } }, { name: "icon", selector: { icon: {} } }];
+/** The layout, the title and the icon, whose colour is offered only where a limit gives it one. */
+export function topSchema(config: SensorChartCardConfig, text: Text): unknown[] {
+    const colored = iconOf(config) && coloredByLimits(config) && mainEntityOf(config.entities);
+    return [
+        layoutField(LAYOUTS, text),
+        { name: "title", selector: { text: {} } },
+        { name: "icon", selector: { icon: {} } },
+        ...(colored ? [{ name: "icon_color", selector: { boolean: {} } }] : []),
+    ];
 }
 
 /**
@@ -121,6 +127,8 @@ export function limitsSchema(config: SensorChartCardConfig): unknown[] {
 
 const DEFAULTS: Record<string, unknown> = {
     layout: "zones",
+    icon: DEFAULT_ICON,
+    icon_color: true,
     hours_to_show: 24,
     period: "auto",
     chart_rows: "2",
@@ -156,6 +164,8 @@ export function configOf(data: Record<string, unknown>, entities: EntityConfig[]
     }
     // An empty title or unit in YAML means none, which is kept. One cleared in the form is unset.
     for (const key of ["title", "unit"]) if (data[key] === "") config[key] = "";
+    // The form shows the default icon, so one that is gone was cleared, which is no icon.
+    if (empty(data.icon)) config.icon = "";
     return { ...config, entities } as unknown as SensorChartCardConfig;
 }
 
@@ -198,10 +208,10 @@ export class SensorChartCardEditor extends LitElement {
                 .data=${formData(this.config)}
                 .schema=${schema}
                 .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry: SchemaEntry) => helperOf(text, entry.name)}
+                .computeHelper=${(entry: SchemaEntry) => helperOf(text, entry.name, text("common.default_title"))}
                 @value-changed=${this.valueChanged}
             ></ha-form>`;
-        return html`${form(topSchema(text))} ${this.entityList()} ${form(chartSchema(this.config, text))}
+        return html`${form(topSchema(this.config, text))} ${this.entityList()} ${form(chartSchema(this.config, text))}
             <div class="editor-helper">${this.text("editor.limits_note")}</div>
             ${form(limitsSchema(this.config))}`;
     }

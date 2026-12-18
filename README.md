@@ -60,32 +60,33 @@ statistics.
 
 Every option can be set in the card's visual editor, except `chart_height`, which is set in YAML.
 
-| Name                | Type    | Description                                                                                          | Default               |
-| ------------------- | ------- | ---------------------------------------------------------------------------------------------------- | --------------------- |
-| `type`              | string  | `custom:sensor-chart-card`                                                                           | required              |
-| `entities`          | list    | The lines, see [below](#lines)                                                                       | required              |
-| `layout`            | string  | How the values and the limits are shown, `zones`, `values` or `names`                                | `zones`               |
-| `title`             | string  | The title. A space, or an empty one (`""`) in YAML, hides it                                         | The sensor's name     |
-| `icon`              | string  | An icon before the title, in the limit's colour when `color_by_limits` colours a chart of one sensor |                       |
-| `hours_to_show`     | number  | How many hours of the past are shown                                                                 | `24`                  |
-| `period`            | string  | How precise the data is, `auto`, `raw`, `5minute`, `hour` or `day`, see [Data](#data)                | `auto`                |
-| `unit`              | string  | The unit shown with the values. The default is that of the first line with no `factor`               | The sensor's own unit |
-| `decimals`          | number  | How many decimals the values have, from 0 to 6                                                       | Chosen by the scale   |
-| `limits`            | list    | Limits for the values, see [below](#limits)                                                          |                       |
-| `color_by_limits`   | boolean | Colours the line by the limit each of its values is over                                             | `false`               |
-| `base_name`         | string  | What values under the lowest limit are called                                                        |                       |
-| `base_color`        | string  | The colour of values under the lowest limit                                                          | Green                 |
-| `soft_min`          | number  | The scale starts here at the latest, and lower when the values need it                               |                       |
-| `soft_max`          | number  | The scale reaches at least this, and higher when the values need it                                  |                       |
-| `hard_min`          | number  | The scale never goes below this, and the line is cut there                                           |                       |
-| `hard_max`          | number  | The scale never goes above this, and the line is cut there                                           |                       |
-| `now_line`          | boolean | Draws a line at now, when a line goes on past it                                                     | `true`                |
-| `future_background` | boolean | Gives the time after now a background of its own, when a line goes on past now                       | `true`                |
-| `chart_rows`        | number  | The chart's height in a sections view's rows, `0.5`, `1`, `2` or `3`                                 | `2`                   |
-| `chart_height`      | number  | The chart's height in pixels instead, see [Sizes](#sizes)                                            |                       |
-| `tap_action`        | action  | What a tap on a sensor's value or name does                                                          | `more-info`           |
-| `hold_action`       | action  | What holding it does                                                                                 | `none`                |
-| `double_tap_action` | action  | What a double tap on it does                                                                         | `none`                |
+| Name                | Type    | Description                                                                                           | Default               |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------------- | --------------------- |
+| `type`              | string  | `custom:sensor-chart-card`                                                                            | required              |
+| `entities`          | list    | The lines, see [below](#lines)                                                                        | required              |
+| `layout`            | string  | How the values and the limits are shown, `zones`, `values` or `names`                                 | `zones`               |
+| `title`             | string  | The title. A space, or an empty one (`""`) in YAML, hides it                                          | The sensor's name     |
+| `icon`              | string  | The icon before the title. An empty one (`""`) is no icon                                             | `mdi:chart-line`      |
+| `icon_color`        | boolean | Colours the icon by the limit the value is over, when `color_by_limits` colours a chart of one sensor | `true`                |
+| `hours_to_show`     | number  | How many hours of the past are shown                                                                  | `24`                  |
+| `period`            | string  | How precise the data is, `auto`, `raw`, `5minute`, `hour` or `day`, see [Data](#data)                 | `auto`                |
+| `unit`              | string  | The unit shown with the values. The default is that of the first line with no `factor`                | The sensor's own unit |
+| `decimals`          | number  | How many decimals the values have, from 0 to 6                                                        | Chosen by the scale   |
+| `limits`            | list    | Limits for the values, see [below](#limits)                                                           |                       |
+| `color_by_limits`   | boolean | Colours the line by the limit each of its values is over                                              | `false`               |
+| `base_name`         | string  | What values under the lowest limit are called                                                         |                       |
+| `base_color`        | string  | The colour of values under the lowest limit                                                           | Green                 |
+| `soft_min`          | number  | The scale starts here at the latest, and lower when the values need it                                |                       |
+| `soft_max`          | number  | The scale reaches at least this, and higher when the values need it                                   |                       |
+| `hard_min`          | number  | The scale never goes below this, and the line is cut there                                            |                       |
+| `hard_max`          | number  | The scale never goes above this, and the line is cut there                                            |                       |
+| `now_line`          | boolean | Draws a line at now, when a line goes on past it                                                      | `true`                |
+| `future_background` | boolean | Gives the time after now a background of its own, when a line goes on past now                        | `true`                |
+| `chart_rows`        | number  | The chart's height in a sections view's rows, `0.5`, `1`, `2` or `3`                                  | `2`                   |
+| `chart_height`      | number  | The chart's height in pixels instead, see [Sizes](#sizes)                                             |                       |
+| `tap_action`        | action  | What a tap on a sensor's value or name does                                                           | `more-info`           |
+| `hold_action`       | action  | What holding it does                                                                                  | `none`                |
+| `double_tap_action` | action  | What a double tap on it does                                                                          | `none`                |
 
 ### Lines
 
@@ -139,6 +140,10 @@ A limit starts at its value and goes on to the next one.
 Pointing at the chart, or tapping it on a touch screen, shows the time and every line's value there. With the keyboard,
 the arrow keys go from point to point, and Home and End to the first and the last. A value beyond a hard minimum or
 maximum is shown as it was, although the line is cut.
+
+When Home Assistant doesn't have some of the sensors, the header has an info button with their entity IDs, and a line
+without a name of its own is called "Entity not found". With none of them there, the card has only its icon, its title and
+a message with the same button.
 
 Numbers and times follow the number format, the time format and the time zone in your Home Assistant profile. A chart of
 daily values is always in Home Assistant's own time zone, as its statistics are of that zone's days.

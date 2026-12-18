@@ -27,12 +27,12 @@ import type { Point } from "./data";
 import { formatNumber } from "./format";
 import type { NumberFormat } from "./format";
 import type { HistoryRow, HomeAssistant, StatisticRow } from "./hass";
-import { lookHeader, lookPlot, lookTip } from "./look";
+import { idsInfo, lookHeader, lookMessage, lookPlot, lookTip, nothingToShow, problem } from "./look";
 import { browserLanguage, translate } from "./localize/localize";
 import { columnsOf, crosses, inScale, levelOf, limitBeyond, scaleOf, sortedLimits, spread, timeTicks, wrappedWidth } from "./scale";
 import { dayStart, formatTime, moment } from "./time";
 import type { Scale } from "./scale";
-import { LAYOUTS, PERIODS, STATISTICS } from "./types";
+import { LAYOUTS, PERIODS, STATISTICS, coloredByLimits, iconOf, mainEntityOf } from "./types";
 import type { EntityConfig, Layout, LimitConfig, Period, SensorChartCardConfig } from "./types";
 
 /** Replaced at build time with the version in package.json. */
@@ -108,6 +108,8 @@ const TIME_PX = 62;
 /** The times' height inside the lowest chart, with the gap under them. */
 const AXIS_IN_PX = 18;
 const TIP_GAP = 10;
+/** Under this plot height a message has its icon beside its text rather than over it. */
+const MESSAGE_PX = 60;
 
 /** The lines' colours in order, for a light and a dark card. They tell neighbours apart with every kind of colour vision. */
 const COLORS_LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#6a4ce2"];
@@ -220,7 +222,9 @@ export class SensorChartCard extends LitElement {
             !optional(config.chart_rows, (rows) => [HALF_ROW, 1, 2, 3].includes(rows)) ||
             !optional(config.chart_height, (height) => height > 0) ||
             !oneOf(config.layout, LAYOUTS) ||
-            !oneOf(config.period, PERIODS)
+            !oneOf(config.period, PERIODS) ||
+            !oneOf(config.icon_color, [true, false]) ||
+            (config.icon != null && typeof config.icon !== "string")
         ) {
             refuse("invalid_configuration");
         }
@@ -249,15 +253,18 @@ export class SensorChartCard extends LitElement {
         return [...new Set(this.entities.filter((entity) => !entity.attribute).map((entity) => entity.entity))];
     }
 
-    /**
-     * The one sensor whose reading stands at the title's right, when every measured line is of the same one. A line from an
-     * attribute only goes with the others.
-     */
+    /** The one sensor whose reading stands at the title's right, if there is one. */
     private get mainEntity(): EntityConfig | undefined {
-        const measured = this.entities.filter((entity) => !entity.attribute);
-        const main = measured.length ? measured : this.entities;
-        if (main.some((entity) => entity.entity !== main[0]!.entity)) return undefined;
-        return main.find((entity) => !entity.faint) ?? main[0];
+        return mainEntityOf(this.entities);
+    }
+
+    private get byLimits(): boolean {
+        return !!this.config && coloredByLimits(this.config);
+    }
+
+    /** The sensors Home Assistant doesn't have. */
+    private get missing(): string[] {
+        return [...new Set(this.entities.map(({ entity }) => entity))].filter((id) => !this.hass!.states[id]);
     }
 
     /** The lines that go on past now. */
@@ -284,7 +291,7 @@ export class SensorChartCard extends LitElement {
     private get hasSub(): boolean {
         if (this.layoutName === "values" || !this.mainEntity || this.low) return false;
         const named = !!this.config?.base_name || !!this.config?.limits?.some((limit) => limit.name);
-        return (!!this.config?.color_by_limits && named) || this.aheadLines.length > 0;
+        return (this.byLimits && named) || this.aheadLines.length > 0;
     }
 
     /** Whether the names layout has anything to name. One plain line has its name in the title. */
@@ -310,7 +317,7 @@ export class SensorChartCard extends LitElement {
 
     /** Whether there is a title, an icon or a reading to show. A title that isn't set has a name in its place. */
     private get hasHeader(): boolean {
-        return this.givenTitle !== "" || !!this.config?.icon || !!this.mainEntity;
+        return this.givenTitle !== "" || !!iconOf(this.config ?? {}) || !!this.mainEntity;
     }
 
     /** What the card's parts add up to around a chart height in pixels. */
@@ -448,8 +455,9 @@ export class SensorChartCard extends LitElement {
     private measure(): void {
         const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
         const plot = card?.querySelector<HTMLElement>(".look-plot");
-        if (!card?.offsetWidth || !plot) return;
+        if (!card?.offsetWidth) return;
         this.narrow = card.offsetWidth < NARROW_PX;
+        if (!plot) return;
         this.plotWidth = plot.clientWidth;
         this.plotHeight = plot.clientHeight;
         const legend = plot.querySelector<HTMLElement>(".look-legend");
@@ -507,7 +515,7 @@ export class SensorChartCard extends LitElement {
             const before = lines.at(-1);
             const shares = before && config.faint && before.config.entity === config.entity;
             // Beside a line coloured by the limits, a colour of its own would read as one of theirs.
-            const plain = config.faint && this.config!.color_by_limits;
+            const plain = config.faint && this.byLimits;
             const color = config.color
                 ? cssColor(config.color)
                 : plain
@@ -558,7 +566,8 @@ export class SensorChartCard extends LitElement {
 
     private entityName(id: string): string {
         const entity = this.hass!.states[id];
-        if (!entity) return id;
+        // The ID itself is behind the header's info button.
+        if (!entity) return this.text("common.missing_one");
         return (
             this.hass!.formatEntityName?.(entity, [{ type: "device" }, { type: "entity" }]) || String(entity.attributes.friendly_name ?? id)
         );
@@ -587,6 +596,12 @@ export class SensorChartCard extends LitElement {
 
     protected render(): TemplateResult | typeof nothing {
         if (!this.config || !this.hass) return nothing;
+        const trouble = this.trouble();
+        if (trouble) {
+            return html`<ha-card class="${this.narrow ? "narrow" : ""}" style="height: ${this.heightPx}px"
+                ><div class="content">${this.troubleHeader()} ${trouble}</div></ha-card
+            >`;
+        }
         const lines = this.lines();
         const [start, end] = this.span;
         const drawn = lines.flatMap((line) => line.points.map((point) => point[1])).filter((value) => value !== null);
@@ -619,20 +634,48 @@ export class SensorChartCard extends LitElement {
         >`;
     }
 
+    /** What keeps the card from showing anything: no sensor picked yet, or none of the picked ones there. */
+    private trouble(): TemplateResult | undefined {
+        if (!this.entities.length) return problem("setup", this.text("common.choose_sensors"));
+        const { missing } = this;
+        if (this.entities.some(({ entity }) => !missing.includes(entity))) return undefined;
+        return problem("missing", this.missingText(missing), { ids: missing });
+    }
+
+    private missingText(ids: string[]): string {
+        return ids.length === 1
+            ? this.text("common.missing_one")
+            : this.format("common.missing_other", { count: formatNumber(this.numberFormat, ids.length, 0, 0) });
+    }
+
+    private disc(): TemplateResult | typeof nothing {
+        const icon = iconOf(this.config!);
+        return icon ? html`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : nothing;
+    }
+
+    /** The icon and the title alone, while a problem keeps the card from showing any reading. */
+    private troubleHeader(): TemplateResult | typeof nothing {
+        const title = this.givenTitle ?? (this.mainEntity?.name || this.text("common.default_title"));
+        if (!title && !iconOf(this.config!)) return nothing;
+        return html`<div class="look-header">${this.disc()}<span class="look-title" title=${title}>${title}</span></div>`;
+    }
+
     /** The icon, the title and the one sensor's reading. With nothing to hold, the row is left out and the chart has its room. */
     private header(lines: Line[]): TemplateResult | typeof nothing {
         if (!this.hasHeader) return nothing;
-        const { icon } = this.config!;
         const main = this.mainEntity;
+        // The lines say which of them are missing, or a dash, and their IDs are behind this.
+        const { missing } = this;
         const title =
             this.givenTitle ?? (main ? (lines.find((line) => line.config === main)?.name ?? "") : this.text("common.default_title"));
         const value = main ? (lines.find((line) => line.config === main)?.value ?? null) : null;
-        const level = value !== null && this.config!.color_by_limits ? `--level: ${this.limitColor(levelOf(value, this.limits))}` : "";
+        const level = value !== null && this.byLimits ? `--level: ${this.limitColor(levelOf(value, this.limits))}` : "";
         // Mixed with the text's own colour as the reading is, as a yellow icon can't be told from a light card.
-        const state = level ? `${level}; --look-state: ${LEVEL_MIX}` : nothing;
+        const state = level ? `${level}${this.config!.icon_color === false ? "" : `; --look-state: ${LEVEL_MIX}`}` : nothing;
         return html`<div class="look-header" style=${state}>
-            ${icon ? html`<span class="look-disc"><ha-icon icon=${icon}></ha-icon></span>` : nothing}
+            ${this.disc()}
             <span class="look-title" title=${title}>${title}</span>
+            ${missing.length ? idsInfo(missing) : nothing}
             ${
                 main
                     ? this.tappable(
@@ -651,7 +694,7 @@ export class SensorChartCard extends LitElement {
         const parts: string[] = [];
         const main = lines.find((line) => line.config === this.mainEntity);
         let dot: TemplateResult | typeof nothing = nothing;
-        if (this.config!.color_by_limits && main && main.value !== null) {
+        if (this.byLimits && main && main.value !== null) {
             const level = levelOf(main.value, this.limits);
             dot = html`<i class="dot" style="background: ${this.limitColor(level)}"></i>`;
             if (this.limitName(level)) parts.push(this.limitName(level));
@@ -697,7 +740,7 @@ export class SensorChartCard extends LitElement {
 
     /** Whether the limits colour the line. A fainter one, which goes with another, keeps its own colour. */
     private colored({ config }: Line): boolean {
-        return !!this.config!.color_by_limits && !config.faint;
+        return this.byLimits && !config.faint;
     }
 
     private swatch(line: Line): TemplateResult {
@@ -707,12 +750,12 @@ export class SensorChartCard extends LitElement {
         ></i>`;
     }
 
-    /** The plot's text while there is nothing to draw. */
-    private message(): TemplateResult {
-        const missing = this.entities.length > 0 && this.entities.every(({ entity }) => !this.hass!.states[entity]);
-        const loading = this.rowsFor !== this.fetchKey && this.measured.length;
-        const key = missing ? "no_entity" : this.failed ? "fetch_failed" : loading ? "loading" : "no_data";
-        return html`<span class="message">${this.text(`common.${key}`)}</span>`;
+    /** The plot's text while there is nothing to draw, and none until the recorder has answered. */
+    private message(): TemplateResult | typeof nothing {
+        const beside = this.plotHeight < MESSAGE_PX;
+        if (this.failed) return problem("unavailable", this.text("common.fetch_failed"), { beside });
+        if (this.rowsFor !== this.fetchKey && this.measured.length) return nothing;
+        return nothingToShow("mdi:chart-line", this.text("common.no_data"), { middle: true, beside });
     }
 
     /** Everything inside the plot: the zones or the limits, the grid, the lines, and the plates over them. */
@@ -732,7 +775,7 @@ export class SensorChartCard extends LitElement {
             svg`<line class=${kind} style=${style} x1="0" x2=${width} y1=${y(value)} y2=${y(value)} />`;
         // A grid line right beside a zone's edge would look like a misplaced edge.
         const grid = scale.ticks.filter((tick) => !zones || inView.every(({ value }) => Math.abs(y(value) - y(tick)) >= EDGE_CLEAR_PX));
-        const byLimits = this.config!.color_by_limits && limits.length > 0;
+        const { byLimits } = this;
         const drawn = lines.map((line) => pixels(line.points, x, y, line.held));
         // Right before now, so the ground of what is ahead starts where the measured line ends.
         const ahead = end > this.now && this.hoursAhead > 0 ? x(this.now) : undefined;
@@ -1215,6 +1258,7 @@ export class SensorChartCard extends LitElement {
     static get styles(): CSSResultGroup {
         return [
             lookHeader,
+            lookMessage,
             lookPlot,
             lookTip,
             css`
@@ -1589,14 +1633,6 @@ export class SensorChartCard extends LitElement {
                     position: absolute;
                     transform: translateX(-50%);
                     white-space: nowrap;
-                }
-
-                .message {
-                    position: absolute;
-                    inset: 10px;
-                    font-size: 13px;
-                    line-height: 18px;
-                    color: var(--secondary-text-color);
                 }
 
                 .look-tip {

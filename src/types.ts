@@ -50,7 +50,10 @@ export interface SensorChartCardConfig extends ActionsConfig {
     type: string;
     layout?: Layout;
     title?: string;
+    /** The card's own icon when left out, and none when empty. */
     icon?: string;
+    /** Whether the icon takes the colour of the limit the reading is over, when the limits colour the line. */
+    icon_color?: boolean;
     entities: EntityConfig[];
     hours_to_show?: number;
     period?: PeriodOption;
@@ -71,4 +74,28 @@ export interface SensorChartCardConfig extends ActionsConfig {
     chart_rows?: number;
     /** The chart's height in pixels, in YAML only. */
     chart_height?: number;
+}
+
+export const DEFAULT_ICON = "mdi:chart-line";
+
+/** The icon to draw, or an empty text when the user has cleared it. */
+export function iconOf({ icon }: Pick<SensorChartCardConfig, "icon">): string {
+    return (icon ?? DEFAULT_ICON).trim();
+}
+
+/**
+ * The one sensor whose reading stands at the title's right, when every measured line is of the same one. A line from an
+ * attribute only goes with the others, and one whose sensor is still to be picked counts for nothing.
+ */
+export function mainEntityOf(entities: EntityConfig[]): EntityConfig | undefined {
+    const picked = entities.filter((entity) => entity.entity);
+    const measured = picked.filter((entity) => !entity.attribute);
+    const main = measured.length ? measured : picked;
+    if (main.some((entity) => entity.entity !== main[0]!.entity)) return undefined;
+    return main.find((entity) => !entity.faint) ?? main[0];
+}
+
+/** Whether the limits colour the line, which takes a limit too. */
+export function coloredByLimits({ color_by_limits, limits }: Pick<SensorChartCardConfig, "color_by_limits" | "limits">): boolean {
+    return !!color_by_limits && !!limits?.length;
 }
