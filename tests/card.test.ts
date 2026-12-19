@@ -210,6 +210,38 @@ describe("fetching again", () => {
         }
     });
 
+    it("moves now on every minute, and fetches a new day's column when the day starts", async () => {
+        vi.setSystemTime(new Date(2026, 11, 17, 23, 58));
+        const callWS = vi.fn(working);
+        await shown({ period: "day" }, callWS);
+        const inside = element as unknown as { now: number; span: [number, number] };
+        const end = inside.span[1];
+        await minutes(1);
+        expect(Date.now() - inside.now).toBeLessThan(1000);
+        expect(callWS).toHaveBeenCalledTimes(1);
+        await minutes(2);
+        expect(callWS).toHaveBeenCalledTimes(2);
+        expect(inside.span[1]).toBe(end + 24 * 60 * 60_000);
+    });
+
+    it("holds the raw reading until the now that moves on between the fetches, so the popup has it there", async () => {
+        const callWS = vi.fn(async (message: { type: string }) =>
+            message.type === "history/history_during_period" ? { "sensor.dust": [{ s: "4", lu: (Date.now() - 20 * 60_000) / 1000 }] } : {},
+        );
+        await shown({ hours_to_show: 1 }, callWS);
+        await minutes(3);
+        expect(callWS).toHaveBeenCalledTimes(1);
+        const inside = element as unknown as {
+            now: number;
+            lines(): Array<{ points: Point[] }>;
+            at(time: number, lines: unknown[]): unknown[];
+        };
+        const lines = inside.lines();
+        expect(Date.now() - inside.now).toBeLessThan(1000);
+        expect(lines[0]!.points.at(-1)).toEqual([inside.now, 4]);
+        expect(inside.at(Date.now() - 30_000, lines)).toHaveLength(1);
+    });
+
     it("is a minute after a failure, and the failure goes away", async () => {
         const callWS = vi.fn<() => Promise<unknown>>(working).mockImplementationOnce(failing);
         await shown({}, callWS);
@@ -250,8 +282,40 @@ describe("the popup", () => {
         await fetched(element);
         (element as unknown as { hover: number }).hover = now - 450_000;
         await element.updateComplete;
-        const reserved = [...element.shadowRoot!.querySelectorAll(".widest div b")].map((value) => value.textContent);
-        expect(reserved).toEqual(["6.0 ms", "12.0 ms", "9,158.0 ms · High", "-3.0 ms", "40.0 ms · High"]);
+        const reserved = () => [...element.shadowRoot!.querySelectorAll(".widest div b")].map((value) => value.textContent);
+        expect(reserved()).toEqual(["6.0 ms", "12.0 ms", "9,158.0 ms · High", "-3.0 ms", "40.0 ms · High"]);
+        // Made again in a new language, though the pointer hasn't moved.
+        element.hass = { ...element.hass, language: "de" } as HomeAssistant;
+        await element.updateComplete;
+        expect(reserved()).toEqual(["6,0 ms", "12,0 ms", "9.158,0 ms · High", "-3,0 ms", "40,0 ms · High"]);
+        element.remove();
+    });
+
+    it("works the widest values out again for new settings, points or now, and not as the pointer moves", async () => {
+        const now = Date.now();
+        const config = { type, entities, unit: "ms" };
+        const element = card(config);
+        element.hass = {
+            states: { "sensor.dust": { entity_id: "sensor.dust", state: "4", attributes: {} } },
+            language: "en",
+            callWS: async () => ({ "sensor.dust": [{ start: now - 600_000, mean: 4 }] }),
+        } as unknown as HomeAssistant;
+        document.body.append(element);
+        await fetched(element);
+        const inside = element as unknown as { hover: number; now: number; rows: Map<string, unknown>; widest(): unknown };
+        inside.hover = now - 600_000;
+        await element.updateComplete;
+        const widest = vi.spyOn(inside, "widest");
+        const madeAfter = async (change: () => void) => {
+            widest.mockClear();
+            change();
+            await element.updateComplete;
+            return widest.mock.calls.length > 0;
+        };
+        expect(await madeAfter(() => (inside.hover = now - 300_000))).toBe(false);
+        expect(await madeAfter(() => (inside.now = now + 60_000))).toBe(true);
+        expect(await madeAfter(() => (inside.rows = new Map(inside.rows)))).toBe(true);
+        expect(await madeAfter(() => element.setConfig({ ...config, unit: "s" }))).toBe(true);
         element.remove();
     });
 });

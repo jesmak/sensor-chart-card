@@ -148,10 +148,11 @@ export class SensorChartCard extends LitElement {
     /** Set by the dashboard: "grid" in a sections view. */
     @property({ attribute: false }) public layout?: string;
     @state() private config?: SensorChartCardConfig;
-    /** The fetched points by sensor, what they were fetched for, and the time they reach. */
+    /** The fetched points by sensor, and what they were fetched for. */
     @state() private rows = new Map<string, { history?: HistoryRow[]; statistics?: StatisticRow[] }>();
     @state() private rowsFor = "";
     @state() private failed = false;
+    /** The time drawn as now, moved on every minute. */
     @state() private now = Date.now();
     @state() private plotWidth = 0;
     @state() private plotHeight = 0;
@@ -173,6 +174,8 @@ export class SensorChartCard extends LitElement {
     @state() private hover?: number;
     /** The fetched rows as points, made once for each fetch, as raw history can have tens of thousands of rows. */
     private readonly points = new Map<string, Point[]>();
+    /** The popup's hidden widest values, made again only when what they are made of changes, not as the pointer moves. */
+    private widestMade?: { keys: unknown[]; block: TemplateResult };
     private tried = "";
     private fetchedAt = 0;
     private fetching = false;
@@ -354,8 +357,12 @@ export class SensorChartCard extends LitElement {
 
     public connectedCallback(): void {
         super.connectedCallback();
-        this.timer = window.setInterval(() => this.refetch(), MINUTE);
+        this.timer = window.setInterval(() => {
+            this.now = Date.now();
+            this.refetch();
+        }, MINUTE);
         // A card shown again, as on coming back to its view, may have been away for long.
+        this.now = Date.now();
         this.refetch();
         // A popup opened by a tap stays until a tap somewhere else, as a finger lifted leaves the chart at once.
         document.addEventListener("pointerdown", this.tapElsewhere, true);
@@ -383,7 +390,9 @@ export class SensorChartCard extends LitElement {
     private refetch(): void {
         if (!this.tried) return;
         const every = this.failed ? RETRY_MS : this.period === "day" ? REFETCH_DAY_MS : REFETCH_MS;
-        if (Date.now() - this.fetchedAt >= every - 1000) void this.fetchRows();
+        // A new day's column is fetched when the day starts, not up to half an hour later.
+        const newDay = this.period === "day" && dayStart(Date.now(), this.zone) !== dayStart(this.fetchedAt, this.zone);
+        if (newDay || Date.now() - this.fetchedAt >= every - 1000) void this.fetchRows();
     }
 
     /** What the points are fetched for. Points fetched for something else are never drawn. */
@@ -446,7 +455,9 @@ export class SensorChartCard extends LitElement {
         }
     }
 
-    protected updated(): void {
+    protected updated(changed: PropertyValues): void {
+        // The pointer moving along the chart changes no size, once the popup is there to be measured.
+        if (changed.size === 1 && changed.get("hover") !== undefined) return;
         for (const part of this.renderRoot.querySelectorAll("ha-card, .look-plot")) this.resizes?.observe(part);
         this.measure();
     }
@@ -550,18 +561,18 @@ export class SensorChartCard extends LitElement {
         const fetched = this.rowsFor === this.fetchKey ? this.rows.get(entity) : undefined;
         if (!fetched) return [];
         const key = [entity, factor, statistic].join("|");
-        const made = this.points.get(key);
-        if (made) return made;
-        let points: Point[] = [];
-        if (fetched.statistics) {
-            points = statisticPoints(fetched.statistics, this.period, statistic, factor);
-        } else if (fetched.history) {
-            points = historyPoints(fetched.history, start, factor);
-            const last = points.at(-1);
-            if (last && last[1] !== null) points.push([this.now, last[1]]);
+        let points = this.points.get(key);
+        if (!points) {
+            points = fetched.statistics
+                ? statisticPoints(fetched.statistics, this.period, statistic, factor)
+                : fetched.history
+                  ? historyPoints(fetched.history, start, factor)
+                  : [];
+            this.points.set(key, points);
         }
-        this.points.set(key, points);
-        return points;
+        // A reading holds until now, which moves on every minute between the fetches.
+        const last = fetched.history ? points.at(-1) : undefined;
+        return last && last[1] !== null ? [...points, [this.now, last[1]]] : points;
     }
 
     private entityName(id: string): string {
@@ -1115,13 +1126,23 @@ export class SensorChartCard extends LitElement {
                     <b>${this.number(point[1], scale)}${unit}${name ? ` · ${name}` : ""}</b>
                 </div>`;
             })}
-            <div class="widest" aria-hidden="true">
-                ${WIDEST_TIMES.map((time) => html`<b>${this.time(moment(time, this.zone), this.period === "day" ? "day" : "full")}</b>`)}
-                ${lines.map((line) =>
-                    this.widest(line, scale).map((value) => html`<div><span>${this.swatch(line)}${line.name}</span><b>${value}</b></div>`),
-                )}
-            </div>
+            ${this.widestBlock(lines, scale)}
         </div>`;
+    }
+
+    /** The times and values the popup is kept as wide as, hidden. Raw history can have tens of thousands of points to go through. */
+    private widestBlock(lines: Line[], scale: Scale): TemplateResult {
+        // The lines are made of these, and the values' decimals follow the scale's range.
+        const keys = [this.hass, this.config, this.rows, this.now, scale.max - scale.min];
+        if (this.widestMade?.keys.every((key, index) => key === keys[index])) return this.widestMade.block;
+        const block = html`<div class="widest" aria-hidden="true">
+            ${WIDEST_TIMES.map((time) => html`<b>${this.time(moment(time, this.zone), this.period === "day" ? "day" : "full")}</b>`)}
+            ${lines.map((line) =>
+                this.widest(line, scale).map((value) => html`<div><span>${this.swatch(line)}${line.name}</span><b>${value}</b></div>`),
+            )}
+        </div>`;
+        this.widestMade = { keys, block };
+        return block;
     }
 
     /**

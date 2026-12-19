@@ -2254,7 +2254,11 @@ var SensorChartCard = class extends i4 {
   }
   connectedCallback() {
     super.connectedCallback();
-    this.timer = window.setInterval(() => this.refetch(), MINUTE2);
+    this.timer = window.setInterval(() => {
+      this.now = Date.now();
+      this.refetch();
+    }, MINUTE2);
+    this.now = Date.now();
     this.refetch();
     document.addEventListener("pointerdown", this.tapElsewhere, true);
     this.requestUpdate();
@@ -2277,7 +2281,8 @@ var SensorChartCard = class extends i4 {
   refetch() {
     if (!this.tried) return;
     const every = this.failed ? RETRY_MS : this.period === "day" ? REFETCH_DAY_MS : REFETCH_MS;
-    if (Date.now() - this.fetchedAt >= every - 1e3) void this.fetchRows();
+    const newDay = this.period === "day" && dayStart(Date.now(), this.zone) !== dayStart(this.fetchedAt, this.zone);
+    if (newDay || Date.now() - this.fetchedAt >= every - 1e3) void this.fetchRows();
   }
   /** What the points are fetched for. Points fetched for something else are never drawn. */
   get fetchKey() {
@@ -2334,7 +2339,8 @@ var SensorChartCard = class extends i4 {
       if (key !== this.fetchKey) this.requestUpdate();
     }
   }
-  updated() {
+  updated(changed) {
+    if (changed.size === 1 && changed.get("hover") !== void 0) return;
     for (const part of this.renderRoot.querySelectorAll("ha-card, .look-plot")) this.resizes?.observe(part);
     this.measure();
   }
@@ -2422,18 +2428,13 @@ var SensorChartCard = class extends i4 {
     const fetched = this.rowsFor === this.fetchKey ? this.rows.get(entity) : void 0;
     if (!fetched) return [];
     const key = [entity, factor, statistic].join("|");
-    const made3 = this.points.get(key);
-    if (made3) return made3;
-    let points = [];
-    if (fetched.statistics) {
-      points = statisticPoints(fetched.statistics, this.period, statistic, factor);
-    } else if (fetched.history) {
-      points = historyPoints(fetched.history, start, factor);
-      const last = points.at(-1);
-      if (last && last[1] !== null) points.push([this.now, last[1]]);
+    let points = this.points.get(key);
+    if (!points) {
+      points = fetched.statistics ? statisticPoints(fetched.statistics, this.period, statistic, factor) : fetched.history ? historyPoints(fetched.history, start, factor) : [];
+      this.points.set(key, points);
     }
-    this.points.set(key, points);
-    return points;
+    const last = fetched.history ? points.at(-1) : void 0;
+    return last && last[1] !== null ? [...points, [this.now, last[1]]] : points;
   }
   entityName(id) {
     const entity = this.hass.states[id];
@@ -2877,13 +2878,21 @@ var SensorChartCard = class extends i4 {
                     <b>${this.number(point[1], scale)}${unit}${name ? ` \xB7 ${name}` : ""}</b>
                 </div>`;
     })}
-            <div class="widest" aria-hidden="true">
-                ${WIDEST_TIMES.map((time) => b2`<b>${this.time(moment(time, this.zone), this.period === "day" ? "day" : "full")}</b>`)}
-                ${lines.map(
+            ${this.widestBlock(lines, scale)}
+        </div>`;
+  }
+  /** The times and values the popup is kept as wide as, hidden. Raw history can have tens of thousands of points to go through. */
+  widestBlock(lines, scale) {
+    const keys = [this.hass, this.config, this.rows, this.now, scale.max - scale.min];
+    if (this.widestMade?.keys.every((key, index) => key === keys[index])) return this.widestMade.block;
+    const block = b2`<div class="widest" aria-hidden="true">
+            ${WIDEST_TIMES.map((time) => b2`<b>${this.time(moment(time, this.zone), this.period === "day" ? "day" : "full")}</b>`)}
+            ${lines.map(
       (line) => this.widest(line, scale).map((value) => b2`<div><span>${this.swatch(line)}${line.name}</span><b>${value}</b></div>`)
     )}
-            </div>
         </div>`;
+    this.widestMade = { keys, block };
+    return block;
   }
   /**
    * The popup's values that could be the widest of a line's, one for each limit and number of digits. The popup is as
